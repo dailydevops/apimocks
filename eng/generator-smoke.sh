@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# Packs the generator and consumes it from an isolated project outside of the repository.
+# Packs the generator and the runtime and consumes them from isolated projects outside of the repository.
 # Usage: eng/generator-smoke.sh [operations-in-large-spec]
 set -euo pipefail
 
 repository="$(cd "$(dirname "$0")/.." && pwd)"
 operations="${1:-1000}"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-mkdir "$work/feed" "$work/consumer"
+mock=''
+trap '[[ -z "$mock" ]] || kill "$mock" 2>/dev/null || true; rm -rf "$work"' EXIT
+mkdir "$work/feed" "$work/consumer" "$work/mock"
 
 # Windows runners use Git Bash; .NET needs native paths.
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 
-dotnet pack "$repository/src/NetEvolve.Understudy" -c Release -o "$(native "$work/feed")" \
-  -p:IsPackable=true -p:Version=0.0.0-smoke
+for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime; do
+  dotnet pack "$repository/src/$project" -c Release -o "$(native "$work/feed")" \
+    -p:IsPackable=true -p:Version=0.0.0-smoke
+done
 
 cd "$work/consumer"
 export NUGET_PACKAGES="$(native "$work/packages")"
@@ -33,11 +36,14 @@ cat > consumer.csproj <<'XML'
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
-    <AdditionalFiles Include="small.yaml;large.yaml" />
+    <UnderstudySpec Include="small.yaml;large.yaml" />
+    <!-- Not a definition: without UnderstudySpec metadata the generator has to ignore it. -->
+    <AdditionalFiles Include="settings.json" />
   </ItemGroup>
 </Project>
 XML
 echo 'foreach (var (name, count) in UnderstudyDefinitions.All) Console.WriteLine($"{name}={count}");' > Program.cs
+echo '{}' > settings.json
 cat > small.yaml <<'YAML'
 openapi: 3.0.3
 info: { title: Small, version: '1' }
@@ -63,3 +69,59 @@ output="$(dotnet bin/Release/net11.0/consumer.dll | tr -d '\r')"
 echo "$output"
 grep -qx 'small.yaml=2' <<< "$output"
 grep -qx "large.yaml=$operations" <<< "$output"
+
+echo "== MockHosting"
+cp global.json nuget.config Directory.*.props Directory.Build.targets "$work/mock"
+cp small.yaml "$work/mock/orders.yaml"
+cp small.yaml "$work/mock/payments.yaml"
+cp small.yaml "$work/consumer/absolute.yaml"
+cd "$work/mock"
+cat > Mock.csproj <<'XML'
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
+    <UnderstudySpec Include="orders.yaml" Name="Orders" />
+    <UnderstudySpec Include="payments.yaml" Name="Payments" Port="8081" />
+    <UnderstudySpec Include="$(ExtraSpec)" Condition="'$(ExtraSpec)' != ''" />
+  </ItemGroup>
+</Project>
+XML
+
+build() { dotnet build Mock.csproj -c Release "$@" > build.log 2>&1; }
+succeeds() { build "$@" || { grep -E 'error|warning' build.log; exit 1; }; }
+fails() { # $1 = expected code, rest = build arguments
+  local code="$1"
+  shift
+  ! build "$@" || { echo "expected $code, the build succeeded"; exit 1; }
+  grep -q "error $code" build.log || { grep -E 'error|warning' build.log; exit 1; }
+  echo "$code: $*"
+}
+container=(-p:MockHosting=Container -p:PublishAot=true -p:InvariantGlobalization=true
+  -p:ContainerFamily=resolute-chiseled -p:ContainerRepository=mocks/smoke)
+
+fails UST1001 -p:MockHosting=standalone
+fails UST1001 -p:MockHosting=Kestrel
+fails UST1002 -p:MockHosting=Container
+for setting in PublishAot InvariantGlobalization ContainerFamily ContainerRepository; do
+  fails UST1002 "${container[@]}" "-p:$setting="
+done
+fails UST1003 -p:MockHosting=Standalone -p:OutputType=Library
+
+succeeds -p:MockHosting=InProcess -p:OutputType=Library
+! grep -q 'UST1004' build.log
+succeeds -p:MockHosting=InProcess -p:OutputType=Library "-p:ExtraSpec=$(native "$work/consumer/absolute.yaml")"
+grep -q 'warning UST1004' build.log || { echo 'no warning for an absolute path'; exit 1; }
+
+succeeds "${container[@]}"
+ports="$(dotnet msbuild Mock.csproj "${container[@]}" -getItem:ContainerPort | tr -d '\r')"
+grep -q '"Identity": "8081"' <<< "$ports" || { echo "no ContainerPort 8081: $ports"; exit 1; }
+
+succeeds -p:MockHosting=Standalone
+dotnet bin/Release/net11.0/Mock.dll > mock.log 2>&1 &
+mock=$!
+for port in 8080 8081; do
+  curl -fsS --retry 30 --retry-delay 1 --retry-connrefused "http://localhost:$port/_mock/health"
+  echo " on port $port"
+done
+kill "$mock"

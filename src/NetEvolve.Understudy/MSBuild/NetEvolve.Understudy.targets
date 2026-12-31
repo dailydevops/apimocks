@@ -1,0 +1,42 @@
+<Project>
+  <ItemGroup>
+    <!-- A definition is an AdditionalFiles item marked as such, other AdditionalFiles are left alone. -->
+    <AdditionalFiles Include="@(UnderstudySpec)" UnderstudySpec="true" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UnderstudySpec" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Name" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Port" />
+    <CompilerVisibleProperty Include="MockHosting" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(MockHosting)' == 'Container'">
+    <ContainerPort Include="8080" Type="tcp" />
+    <ContainerPort Include="@(UnderstudySpec->'%(Port)')" Exclude="8080" Type="tcp" />
+  </ItemGroup>
+
+  <!-- PublishAot set here would be too late for restore, so the settings stay in the project and are only checked. -->
+  <Target Name="ValidateUnderstudy" BeforeTargets="PrepareForBuild">
+    <!-- MSBuild compares case-insensitively, the generator does not. -->
+    <Error
+      Condition="'$(MockHosting)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(MockHosting)', '\A(InProcess|Standalone|Container)\z'))"
+      Code="UST1001"
+      Text="MockHosting '$(MockHosting)' is not one of InProcess, Standalone, Container."
+    />
+    <Error
+      Condition="('$(MockHosting)' == 'Standalone' Or '$(MockHosting)' == 'Container') And '$(OutputType)' != 'Exe'"
+      Code="UST1003"
+      Text="MockHosting '$(MockHosting)' generates an entry point and requires OutputType Exe."
+    />
+    <ItemGroup Condition="'$(MockHosting)' == 'Container'">
+      <_UnderstudyMissingSetting Include="PublishAot=true" Condition="'$(PublishAot)' != 'true'" />
+      <_UnderstudyMissingSetting Include="InvariantGlobalization=true" Condition="'$(InvariantGlobalization)' != 'true'" />
+      <_UnderstudyMissingSetting Include="ContainerFamily" Condition="'$(ContainerFamily)' == ''" />
+      <_UnderstudyMissingSetting Include="ContainerRepository" Condition="'$(ContainerRepository)' == ''" />
+    </ItemGroup>
+    <Error Condition="'@(_UnderstudyMissingSetting)' != ''" Code="UST1002" Text="MockHosting 'Container' requires these properties in the project file: @(_UnderstudyMissingSetting, ', ')." />
+    <Warning
+      Condition="'%(UnderstudySpec.Identity)' != '' And $([System.IO.Path]::IsPathRooted('%(UnderstudySpec.Identity)'))"
+      Code="UST1004"
+      Text="UnderstudySpec '%(UnderstudySpec.Identity)' is an absolute path, which only works on this machine."
+    />
+  </Target>
+</Project>
