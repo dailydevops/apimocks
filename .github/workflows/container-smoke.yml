@@ -17,8 +17,14 @@ permissions:
 
 jobs:
   smoke:
-    name: AOT container
-    runs-on: ubuntu-latest
+    name: AOT container (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-latest }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,4 +36,4 @@ jobs:
             11.x
       - run: |
           echo "$ImageOS $ImageVersion, $(nproc) threads, .NET SDK $(dotnet --version), $(docker --version)"
-          eng/container-smoke.sh
+          eng/container-smoke.sh ${{ matrix.arch }}

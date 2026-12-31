@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Publishes samples/container as AOT container against the packed packages, starts it and calls both APIs.
 # Everything is built outside of the repository. Needs Linux with Docker and clang.
-# Usage: eng/container-smoke.sh
+# AOT does not cross-compile here: the image has the architecture of the machine, which has to be the expected one.
+# Usage: eng/container-smoke.sh [amd64|arm64]
 set -euo pipefail
 
 repository="$(cd "$(dirname "$0")/.." && pwd)"
+expected_arch="${1:-$(docker version --format '{{.Server.Arch}}')}"
 work="$(mktemp -d)"
 image=mocks/shop:smoke
 container=understudy-smoke
@@ -35,6 +37,9 @@ cat publish.log
 grep -q 'Generating native code' publish.log || { echo 'the mock was not compiled ahead of time'; exit 1; }
 
 echo "RESULT: image size $(docker image inspect "$image" --format '{{.Size}}') bytes"
+arch="$(docker image inspect "$image" --format '{{.Architecture}}')"
+echo "RESULT: image architecture $arch"
+[[ "$arch" == "$expected_arch" ]] || { echo "expected an $expected_arch image"; exit 1; }
 echo "RESULT: binary size $(stat -c %s bin/Release/net11.0/*/publish/Shop.Mock) bytes"
 user="$(docker image inspect "$image" --format '{{.Config.User}}')"
 echo "RESULT: image user $user"
