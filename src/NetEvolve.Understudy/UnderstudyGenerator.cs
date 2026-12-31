@@ -14,7 +14,8 @@ using Microsoft.CodeAnalysis.Text;
 /// <summary>
 /// Reads the OpenAPI definitions passed as <c>AdditionalFiles</c> with the metadata <c>UnderstudySpec</c>, emits one
 /// namespace per definition and, depending on <c>MockHosting</c>, the entry point. DTOs come from
-/// <see cref="DtoEmitter"/>, routes and default responses from <see cref="ResponseEmitter"/>.
+/// <see cref="DtoEmitter"/>, routes, request checks and default responses from
+/// <see cref="ResponseEmitter"/>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class UnderstudyGenerator : IIncrementalGenerator
@@ -216,7 +217,11 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             var space = rootNamespace.Length == 0 ? name : rootNamespace + "." + name;
             types.Add("global::" + space + ".Definition");
             _ = ports.Add(port);
-            var responses = ResponseEmitter.Emit(definition);
+            var dtos = DtoEmitter.Emit(definition, space);
+            Forward(definition, dtos.Diagnostics);
+            Add(name + ".Models.g.cs", dtos.Source);
+
+            var responses = ResponseEmitter.Emit(definition, space, dtos.Roots);
             Forward(definition, responses.Diagnostics);
             _ = namespaces
                 .Append("\nnamespace ")
@@ -226,10 +231,6 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
                 .Append(";\n\n")
                 .Append(responses.Source)
                 .Append("    }\n}\n");
-
-            var dtos = DtoEmitter.Emit(definition, space);
-            Forward(definition, dtos.Diagnostics);
-            Add(name + ".Models.g.cs", dtos.Source);
 
             var literal = SymbolDisplay.FormatLiteral(definition.Name, quote: true);
             _ = counts.Append("        (").Append(literal).Append(", ").Append(definition.Operations.Count);

@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Routing;
 /// <summary>Adds a mock to the request pipeline.</summary>
 public static class MockApplicationBuilderExtensions
 {
-    private const string ErrorHeader = "X-Mock-Error";
+    internal const string ErrorHeader = "X-Mock-Error";
 
     /// <summary>
     /// Serves <paramref name="operations"/> and <c>GET /_mock/health</c>, separated by the local port of the

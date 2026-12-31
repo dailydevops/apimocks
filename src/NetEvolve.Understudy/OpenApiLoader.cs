@@ -431,25 +431,32 @@ internal static class OpenApiLoader
                     continue;
                 }
 
-                CheckSerialization(parameter, known, location);
+                var isDefaultStyle = CheckSerialization(parameter, known, location);
+                var schema = MapSchema(parameter.Schema, location + "/schema");
 
-                result.Add(new(name, known, parameter.Required, MapSchema(parameter.Schema, location + "/schema")));
+                result.Add(new(name, known, parameter.Required, schema, isDefaultStyle));
             }
 
             return result;
         }
 
-        private void CheckSerialization(IOpenApiParameter parameter, ApiParameterLocation source, string pointer)
+        /// <summary>Reports serializations which are not evaluated.</summary>
+        /// <returns>Whether <c>style</c> and <c>explode</c> have their defaults.</returns>
+        private bool CheckSerialization(IOpenApiParameter parameter, ApiParameterLocation source, string pointer)
         {
             var form = source is ApiParameterLocation.Query or ApiParameterLocation.Cookie;
             var style = form ? ParameterStyle.Form : ParameterStyle.Simple;
 
+            var isDefault = true;
+
             if (parameter.Style is { } actual && actual != style)
             {
+                isDefault = false;
                 Unsupported(pointer + "/style", "only the default style is supported");
             }
             else if (parameter.Explode != form)
             {
+                isDefault = false;
                 Unsupported(pointer + "/explode", "only the default of 'explode' is supported");
             }
 
@@ -469,6 +476,8 @@ internal static class OpenApiLoader
             {
                 Unsupported(pointer + "/content", "parameters described by 'content' are not checked");
             }
+
+            return isDefault;
         }
 
         private ApiRequestBody? MapRequestBody(IOpenApiRequestBody? element, string pointer)
