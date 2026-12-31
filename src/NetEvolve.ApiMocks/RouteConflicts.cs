@@ -2,7 +2,6 @@ namespace NetEvolve.ApiMocks;
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.RegularExpressions;
 
 /// <summary>Finds routes which answer the same request, as ASP.NET Core matches them.</summary>
@@ -29,7 +28,7 @@ internal static class RouteConflicts
             }
 
             var (otherDefinition, otherRoute, _) = candidates.Find(candidate =>
-                candidate.Definition != definition && candidate.Segments.Zip(segments, Overlap).All(static x => x)
+                candidate.Definition != definition && All(candidate.Segments, segments, Overlap)
             );
 
             if (otherRoute is not null)
@@ -49,21 +48,60 @@ internal static class RouteConflicts
     /// the same precedence, a literal before one mixed with parameters before a single parameter.
     /// </summary>
     public static bool Ambiguous(string[] first, string[] second) =>
-        first
-            .Zip(second, static (left, right) => Precedence(left) == Precedence(right) && Overlap(left, right))
-            .All(static x => x);
+        All(first, second, static (left, right) => Precedence(left) == Precedence(right) && Overlap(left, right));
+
+    // A loop: this runs for every pair of routes, iterators would allocate for each of them.
+    private static bool All(string[] first, string[] second, Func<string, string, bool> matches)
+    {
+        for (var index = 0; index < first.Length; index++)
+        {
+            if (!matches(first[index], second[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Literals and single parameters are nearly all segments of a definition, they need no split.
+    private static bool IsLiteral(string segment) => segment.IndexOf('{') < 0;
+
+    private static bool IsParameter(string segment) =>
+        segment.Length > 2
+        && segment[0] == '{'
+        && segment.IndexOf('}') == segment.Length - 1
+        && segment.LastIndexOf('{') == 0;
 
     private static int Precedence(string segment)
     {
+        if (IsLiteral(segment))
+        {
+            return 1;
+        }
+
+        if (IsParameter(segment))
+        {
+            return 3;
+        }
+
         var literals = _parameter.Split(segment);
 
-        return literals.Length == 1 ? 1
-            : literals.Length == 2 && literals[0].Length == 0 && literals[1].Length == 0 ? 3
-            : 2;
+        return literals.Length == 2 && literals[0].Length == 0 && literals[1].Length == 0 ? 3 : 2;
     }
 
     private static bool Overlap(string first, string second)
     {
+        if (IsParameter(first) || IsParameter(second))
+        {
+            return true;
+        }
+
+        if (IsLiteral(first) && IsLiteral(second))
+        {
+            return first.Equals(second, StringComparison.OrdinalIgnoreCase);
+        }
+
         var left = _parameter.Split(first);
         var right = _parameter.Split(second);
 
