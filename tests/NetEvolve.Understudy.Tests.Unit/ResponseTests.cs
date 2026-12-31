@@ -84,6 +84,7 @@ public class ResponseTests
 
     [Test]
     [Arguments("/a", "/a/", "/a")]
+    [Arguments("/b/{x}", "/b/{y}", "/b/1")]
     [Arguments("/files/v-{x}", "/files/{y}.json", "/files/v-1.json")]
     [Arguments("/files/{a}-{b}", "/files/{c}.json", "/files/1-2.json")]
     [Arguments("/{id}.json/x", "/a.{ext}/x", "/a.json/x")]
@@ -110,6 +111,22 @@ public class ResponseTests
 
         _ = await Assert.That(answer.Status).IsBetween(201, 202);
         _ = await Assert.That(operations.Length).IsEqualTo(2);
+        _ = await Assert.That(diagnostics).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task Paths_with_the_same_signature_and_different_methods_are_all_served()
+    {
+        var (operations, diagnostics) = Compile(
+            "'/a/{digest}': { 'get': { 'parameters': [ { 'name': 'digest', 'in': 'path', 'required': true,"
+                + " 'schema': { 'type': 'string' } } ], 'responses': { '201': { 'description': 'd' } } } },"
+                + "'/a/{id}': { 'delete': { 'parameters': [ { 'name': 'id', 'in': 'path', 'required': true,"
+                + " 'schema': { 'type': 'string' } } ], 'responses': { '202': { 'description': 'd' } } } }"
+        );
+
+        _ = await Assert.That((await Send(operations, "/a/1")).Status).IsEqualTo(201);
+        _ = await Assert.That((await Send(operations, "/a/1", "DELETE")).Status).IsEqualTo(202);
+        _ = await Assert.That((await Send(operations, "/a/1", "PUT")).Status).IsEqualTo(405);
         _ = await Assert.That(diagnostics).IsEqualTo("");
     }
 

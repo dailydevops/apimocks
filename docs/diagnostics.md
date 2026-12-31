@@ -22,6 +22,9 @@ Error. A `$ref` to something outside of the definition cannot be read: it is a U
 Warning. A part of the definition is not supported and ignored, such as `if`/`then`, `$dynamicRef`,
 `patternProperties`, XML, callbacks or webhooks. The message says what happens instead.
 
+It is also reported for a `discriminator` property which is not required. The mock names the variant in its responses
+and rejects requests without the property.
+
 ## UST0004
 
 Information. The definition declares `security`. The mock does not check any login and must not be reachable from a
