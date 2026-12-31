@@ -74,7 +74,25 @@ grep -qx "large.yaml=$operations" <<< "$output"
 
 echo "== MockHosting"
 cp global.json nuget.config Directory.*.props Directory.Build.targets "$work/mock"
-cp small.yaml "$work/mock/orders.yaml"
+cat > "$work/mock/orders.yaml" <<'YAML'
+openapi: 3.0.3
+info: { title: Orders, version: '1' }
+paths:
+  /orders/{id}:
+    get:
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, example: A-1 }
+                  quantity: { type: integer, minimum: 1 }
+YAML
 cp small.yaml "$work/mock/payments.yaml"
 cp small.yaml "$work/consumer/absolute.yaml"
 cd "$work/mock"
@@ -126,4 +144,7 @@ for port in 8080 8081; do
   curl -fsS --retry 30 --retry-delay 1 --retry-connrefused "http://localhost:$port/_mock/health"
   echo " on port $port"
 done
+response="$(curl -fsS -w ' %{http_code} %{content_type}' http://localhost:8080/orders/4711)"
+echo "$response"
+[[ "$response" == '{"id":"A-1","quantity":1} 200 application/json' ]]
 kill "$mock"
