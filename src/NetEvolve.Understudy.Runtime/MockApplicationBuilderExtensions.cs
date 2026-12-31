@@ -13,7 +13,7 @@ public static class MockApplicationBuilderExtensions
     internal const string ErrorHeader = "X-Mock-Error";
 
     /// <summary>
-    /// Serves <paramref name="operations"/> and <c>GET /_mock/health</c>, separated by the local port of the
+    /// Serves <paramref name="operations"/> without scenarios and <c>GET /_mock/health</c>, separated by the local port of the
     /// connection. Requests no operation answers get 404 or 405 with the header <c>X-Mock-Error</c>.
     /// </summary>
     /// <remarks>
@@ -24,7 +24,23 @@ public static class MockApplicationBuilderExtensions
     /// <param name="operations">All operations of the mock.</param>
     /// <returns><paramref name="app"/>.</returns>
     /// <exception cref="ArgumentException">An operation is incomplete or uses a reserved path.</exception>
-    public static IApplicationBuilder UseUnderstudy(this IApplicationBuilder app, IEnumerable<MockOperation> operations)
+    public static IApplicationBuilder UseUnderstudy(
+        this IApplicationBuilder app,
+        IEnumerable<MockOperation> operations
+    ) => UseUnderstudy(app, operations, [], null);
+
+    /// <inheritdoc cref="UseUnderstudy(IApplicationBuilder, IEnumerable{MockOperation})"/>
+    /// <param name="app">Application with routing services.</param>
+    /// <param name="operations">All operations of the mock.</param>
+    /// <param name="scenarios">All scenarios of the mock.</param>
+    /// <param name="activeScenarios">Comma-separated names of the scenarios active for this instance.</param>
+    /// <exception cref="InvalidOperationException">A scenario is unknown or cannot be set up.</exception>
+    public static IApplicationBuilder UseUnderstudy(
+        this IApplicationBuilder app,
+        IEnumerable<MockOperation> operations,
+        IEnumerable<MockScenario> scenarios,
+        string? activeScenarios
+    )
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(operations);
@@ -35,17 +51,20 @@ public static class MockApplicationBuilderExtensions
             Validate(operation);
         }
 
+        // Sets up every scenario now, so that a broken one stops the start and not a request.
+        var catalog = new MockScenarioCatalog(scenarios, activeScenarios);
+
         // One routing table per port, so that 404 and 405 only consider the operations of that port.
         foreach (var port in all.GroupBy(operation => operation.Port))
         {
-            Branch(app, port.Key, [.. port]);
+            Branch(app, port.Key, [.. port], catalog);
         }
 
         // ponytail: equal routes on two ports are ambiguous without a local port; a test host starts one API only.
-        Branch(app, 0, all);
+        Branch(app, 0, all, catalog);
 
         // Reserved paths and ports without operations.
-        Branch(app, null, []);
+        Branch(app, null, [], catalog);
 
         return app;
     }
@@ -66,7 +85,12 @@ public static class MockApplicationBuilderExtensions
         }
     }
 
-    private static void Branch(IApplicationBuilder app, int? port, MockOperation[] operations) =>
+    private static void Branch(
+        IApplicationBuilder app,
+        int? port,
+        MockOperation[] operations,
+        MockScenarioCatalog catalog
+    ) =>
         _ = app.MapWhen(
             context =>
                 port is null
@@ -75,6 +99,13 @@ public static class MockApplicationBuilderExtensions
                 branch
                     .UseRouting()
                     .Use(MarkRoutingErrorAsync)
+                    .Use(
+                        (context, next) =>
+                        {
+                            context.Features.Set(catalog);
+                            return next(context);
+                        }
+                    )
                     .UseEndpoints(endpoints =>
                     {
                         _ = Map(endpoints, HttpMethods.Get, MockPaths.ReservedPrefix + "/health", HealthAsync);

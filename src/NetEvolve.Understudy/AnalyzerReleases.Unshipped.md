@@ -14,3 +14,5 @@ UST0007 | Understudy | Error | Duplicate definition name
 UST0008 | Understudy | Error | Invalid port
 UST0009 | Understudy | Error | Reserved path
 UST0010 | Understudy | Error | Route conflict
+UST0011 | Understudy | Error | Invalid scenario
+UST0012 | Understudy | Error | Duplicate scenario name

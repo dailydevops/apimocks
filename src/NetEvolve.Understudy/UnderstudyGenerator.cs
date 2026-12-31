@@ -114,6 +114,24 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    private static readonly DiagnosticDescriptor _invalidScenario = new(
+        "UST0011",
+        "Invalid scenario",
+        "'{0}': {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    private static readonly DiagnosticDescriptor _duplicateScenario = new(
+        "UST0012",
+        "Duplicate scenario name",
+        "'{0}': the name '{1}' is already used by another scenario",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     private static readonly Dictionary<string, DiagnosticDescriptor> _descriptors = new[]
     {
         _invalid,
@@ -166,8 +184,22 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
                 )
         );
 
-        context.RegisterSourceOutput(definitions.Collect().Combine(project), static (output, input) =>
-            Emit(output, input.Left, input.Right.Hosting, Sanitize(input.Right.RootNamespace))
+        var scenarios = context.SyntaxProvider.ForAttributeWithMetadataName(
+            ScenarioClass.Attribute,
+            static (_, _) => true,
+            static (match, _) => ScenarioClass.Read(match)
+        );
+
+        context.RegisterSourceOutput(
+            definitions.Collect().Combine(project).Combine(scenarios.Collect()),
+            static (output, input) =>
+                Emit(
+                    output,
+                    input.Left.Left,
+                    input.Right,
+                    input.Left.Right.Hosting,
+                    Sanitize(input.Left.Right.RootNamespace)
+                )
         );
     }
 
@@ -180,6 +212,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
     private static void Emit(
         SourceProductionContext output,
         ImmutableArray<(ApiDefinition Definition, string Name, string Port)> definitions,
+        ImmutableArray<ScenarioClass> scenarios,
         string hosting,
         string rootNamespace
     )
@@ -190,6 +223,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ports = new SortedSet<int>();
         var mocked = new List<(ApiDefinition Definition, string Name, int Port)>();
+        var spaces = new List<(string Space, string Name)>();
         var routes = new List<(int Definition, int Port, ApiRoute Route)>();
 
         foreach (var (definition, name, portText) in definitions)
@@ -229,12 +263,14 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             var space = rootNamespace.Length == 0 ? name : rootNamespace + "." + name;
             types.Add("global::" + space + ".Definition");
             _ = ports.Add(port);
-            var dtos = DtoEmitter.Emit(definition, space);
+            var dtos = DtoEmitter.Emit(definition, space, name);
             Forward(definition, dtos.Diagnostics);
             Add(name + ".Models.g.cs", dtos.Source);
 
-            var responses = ResponseEmitter.Emit(definition, space, dtos.Roots);
+            var responses = ResponseEmitter.Emit(definition, space, name, dtos);
             Forward(definition, responses.Diagnostics);
+            Add(name + ".Scenarios.g.cs", responses.Scenarios);
+            spaces.Add((space, name));
             routes.AddRange(responses.Routes.Select(route => (mocked.Count, port, route)));
             mocked.Add((definition, name, port));
             _ = namespaces
@@ -281,6 +317,30 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             );
         }
 
+        var valid = new List<ScenarioClass>();
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var scenario in scenarios.OrderBy(static scenario => scenario.Type, StringComparer.Ordinal))
+        {
+            if (scenario.Problem is { } problem)
+            {
+                Report(_invalidScenario, scenario.Type, problem);
+            }
+            else if (!used.Add(scenario.Name))
+            {
+                Report(_duplicateScenario, scenario.Type, scenario.Name);
+            }
+            else
+            {
+                valid.Add(scenario);
+            }
+        }
+
+        if (definitions.Length > 0 || hosting is "Standalone" or "Container")
+        {
+            Add("UnderstudyScenarios.g.cs", ScenarioClass.Registration(valid, spaces));
+        }
+
         if (hosting is "Standalone" or "Container")
         {
             Add("UnderstudyEntryPoint.g.cs", EntryPoint(hosting == "Container", types, ports));
@@ -325,7 +385,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             + "global::NetEvolve.Understudy.Runtime.MockOperation>();\n"
             + operations
             + "        global::NetEvolve.Understudy.Runtime.MockApplicationBuilderExtensions.UseUnderstudy("
-            + "app, operations);\n"
+            + "app, operations, UnderstudyScenarios.Create(), app.Configuration[\"Mock:Scenario\"]);\n"
             + "        app.Run();\n    }\n}\n";
     }
 

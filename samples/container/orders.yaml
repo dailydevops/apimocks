@@ -3,6 +3,7 @@ info: { title: Orders, version: '1' }
 paths:
   /orders/{id}:
     get:
+      operationId: GetOrder
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -11,6 +12,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
+        '404':
+          description: No such order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /orders:
     post:
       requestBody:
@@ -28,3 +34,8 @@ components:
       properties:
         id: { type: string, example: A-1 }
         quantity: { type: integer, minimum: 1 }
+    Problem:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string }
