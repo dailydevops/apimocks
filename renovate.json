@@ -1,4 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>dailydevops/.github:dotnet"]
+  "extends": ["github>dailydevops/.github:dotnet"],
+  "packageRules": [
+    {
+      "description": "Microsoft.OpenApi.YamlReader requires SharpYaml 2.x.",
+      "matchPackageNames": ["SharpYaml"],
+      "allowedVersions": "<3.0.0"
+    }
+  ]
 }

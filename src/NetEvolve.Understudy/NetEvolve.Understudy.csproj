@@ -19,6 +19,9 @@
     <PackageReference Include="Microsoft.OpenApi.YamlReader" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="NetEvolve.Understudy.Tests.Unit" />
+  </ItemGroup>
+  <ItemGroup>
     <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />
   </ItemGroup>
   <!-- The compiler does not resolve package dependencies, so they ship next to the generator. -->
