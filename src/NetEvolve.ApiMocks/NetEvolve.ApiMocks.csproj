@@ -42,9 +42,11 @@
     <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />
   </ItemGroup>
   <!-- The compiler does not resolve package dependencies, so they ship next to the generator. -->
-  <Target Name="PackAnalyzerAssemblies">
+  <!-- Packing without a build does not resolve the references by itself. -->
+  <Target Name="PackAnalyzerAssemblies" DependsOnTargets="ResolveReferences">
     <ItemGroup>
-      <TfmSpecificPackageFile Include="$(TargetPath);@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll'" PackagePath="analyzers/dotnet/cs" />
+      <_AnalyzerDependency Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll'" />
+      <TfmSpecificPackageFile Include="$(TargetPath);@(_AnalyzerDependency)" PackagePath="analyzers/dotnet/cs" />
     </ItemGroup>
   </Target>
 </Project>
