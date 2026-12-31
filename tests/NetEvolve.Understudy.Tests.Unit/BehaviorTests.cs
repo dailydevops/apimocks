@@ -318,9 +318,21 @@ public class BehaviorTests
     }
 
     [Test]
-    [Arguments("IMockBehavior", """mock.Parameters<long>(p => p.Name == "none").RejectWhen(id => true, "no");""", "matches no parameter")]
-    [Arguments("IbillingBehavior", """mock.Parameters<long>(p => p.Name == "itemId").RejectWhen(id => true, "no");""", "matches no parameter")]
-    [Arguments("IMockBehavior", """mock.Parameters<Guid>(p => true).RejectWhen(id => true, "no");""", "matches no parameter")]
+    [Arguments(
+        "IMockBehavior",
+        """mock.Parameters<long>(p => p.Name == "none").RejectWhen(id => true, "no");""",
+        "matches no parameter"
+    )]
+    [Arguments(
+        "IbillingBehavior",
+        """mock.Parameters<long>(p => p.Name == "itemId").RejectWhen(id => true, "no");""",
+        "matches no parameter"
+    )]
+    [Arguments(
+        "IMockBehavior",
+        """mock.Parameters<Guid>(p => true).RejectWhen(id => true, "no");""",
+        "matches no parameter"
+    )]
     [Arguments("IMockBehavior", """mock.Parameters<long>(p => true);""", "RejectWhen")]
     [Arguments("IMockBehavior", "", "has no rule")]
     [Arguments("IMockBehavior", """mock.Parameters<decimal>(p => true).RejectWhen(id => true, "no");""", "Decimal")]
@@ -336,9 +348,7 @@ public class BehaviorTests
             """
         );
 
-        var exception = await Assert
-            .That(async () => await StartAsync(assembly))
-            .Throws<InvalidOperationException>();
+        var exception = await Assert.That(async () => await StartAsync(assembly)).Throws<InvalidOperationException>();
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(exception!.Message).Contains("Useless");
@@ -346,8 +356,12 @@ public class BehaviorTests
     }
 
     [Test]
-    [Arguments("[MockBehavior] public abstract class B : IMockBehavior { public abstract void Configure(MockBehaviorBuilder m); }")]
-    [Arguments("[MockBehavior] public sealed class B : IMockBehavior { private B() { } public void Configure(MockBehaviorBuilder m) { } }")]
+    [Arguments(
+        "[MockBehavior] public abstract class B : IMockBehavior { public abstract void Configure(MockBehaviorBuilder m); }"
+    )]
+    [Arguments(
+        "[MockBehavior] public sealed class B : IMockBehavior { private B() { } public void Configure(MockBehaviorBuilder m) { } }"
+    )]
     public async Task Generate_InvalidBehavior_ReportsDiagnostic(string code)
     {
         var (compiled, diagnostics) = Generate(code);
@@ -362,9 +376,7 @@ public class BehaviorTests
     {
         var assembly = Load("[MockBehavior] public sealed class Plain;");
 
-        var exception = await Assert
-            .That(async () => await StartAsync(assembly))
-            .Throws<InvalidOperationException>();
+        var exception = await Assert.That(async () => await StartAsync(assembly)).Throws<InvalidOperationException>();
 
         _ = await Assert.That(exception!.Message).Contains("'Plain' does not implement IMockBehavior");
     }
