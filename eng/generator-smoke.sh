@@ -23,8 +23,12 @@ done
 # A pipeline may pack without building again, the generator has to be in that package too.
 dotnet pack "$repository/src/NetEvolve.ApiMocks" -c Release --no-build -o "$(native "$work/no-build")" \
   -p:IsPackable=true -p:Version=0.0.0-smoke
+# Git Bash on Windows runners has no unzip, the tar of Windows reads zip files.
+list_zip() {
+  if command -v unzip >/dev/null; then unzip -Z1 "$1"; else "$SYSTEMROOT/System32/tar.exe" -tf "$(native "$1")" | tr -d '\r'; fi
+}
 # The name of the core properties file differs with every package.
-entries() { unzip -Z1 "$1/NetEvolve.ApiMocks.0.0.0-smoke.nupkg" | grep -v '\.psmdcp$' | sort; }
+entries() { list_zip "$1/NetEvolve.ApiMocks.0.0.0-smoke.nupkg" | grep -v '\.psmdcp$' | sort; }
 entries "$work/feed" | grep -qx 'analyzers/dotnet/cs/NetEvolve.ApiMocks.dll'
 diff <(entries "$work/feed") <(entries "$work/no-build") || { echo 'packing with --no-build changes the package'; exit 1; }
 
