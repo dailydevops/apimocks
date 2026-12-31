@@ -41,6 +41,21 @@ public class HostingTests
     }
 
     [Test]
+    [Arguments("'type': 'boolean', 'enum': [true]")]
+    [Arguments("'type': 'array', 'items': { 'type': 'number', 'enum': [1.5] }")]
+    public async Task Unsupported_enum_of_a_parameter_is_reported(string schema)
+    {
+        var document =
+            "{ 'openapi': '3.0.3', 'info': { 'title': 't', 'version': '1' }, 'paths': { '/a': { 'get': { "
+            + $"'parameters': [ {{ 'name': 'p', 'in': 'query', 'schema': {{ {schema} }} }} ], "
+            + "'responses': { '200': { 'description': 'ok' } } } } } }";
+
+        var run = Harness.Run("InProcess", new Spec("a.json", Specs.Json(document)));
+
+        _ = await Assert.That(run.Diagnostics).IsEqualTo("NAM0003");
+    }
+
+    [Test]
     [Arguments("")]
     [Arguments("InProcess")]
     public async Task In_process_has_no_entry_point(string hosting) =>
