@@ -154,6 +154,24 @@ public class DtoTests
     }
 
     [Test]
+    public async Task Untyped_lists_and_maps_keep_their_values()
+    {
+        var (assembly, _) = Compile(
+            "",
+            "'L': { 'type': 'array' }, 'M': { 'type': 'object', 'additionalProperties': {} }"
+        );
+
+        var list = Write(assembly, "L", Read(assembly, "L", "[1,'a',true,null,{'b':[]}]"));
+        var map = Write(assembly, "M", Read(assembly, "M", "{'a':1,'b':null,'a':{'c':2}}"));
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(list).IsEqualTo(Specs.Json("[1,'a',true,null,{'b':[]}]"));
+        _ = await Assert.That(map).IsEqualTo(Specs.Json("{'a':{'c':2},'b':null}"));
+        _ = await Assert.That(() => Read(assembly, "L", "{}")).Throws<JsonException>();
+        _ = await Assert.That(() => Read(assembly, "M", "{'\\uD800':1}")).Throws<JsonException>();
+    }
+
+    [Test]
     public async Task Invalid_utf8_is_a_JsonException()
     {
         var (assembly, _) = Compile("");
