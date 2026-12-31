@@ -53,6 +53,8 @@ internal sealed class DtoEmitter
     private readonly HashSet<string> _types = new(StringComparer.Ordinal) { "Definition", "Json" };
     private readonly Dictionary<string, int> _helpers = new(StringComparer.Ordinal);
     private readonly Queue<(string Type, ApiSchema Schema, string Pointer)> _classes = new();
+    private readonly HashSet<string> _variants = new(StringComparer.Ordinal);
+    private readonly List<(string Class, string Interface)> _implementations = [];
     private readonly List<ApiDiagnostic> _diagnostics = [];
     private readonly StringBuilder _dtos = new();
     private readonly StringBuilder _json = new();
@@ -82,6 +84,11 @@ internal sealed class DtoEmitter
         {
             _components[schema.Name] = schema.Schema;
             _componentNames[schema.Name] = Unique(_types, Pascal(schema.Name, "Schema"));
+        }
+
+        foreach (var variant in Unions(_definition).SelectMany(x => x.Variants))
+        {
+            _ = _variants.Add(_componentNames[variant.Component]);
         }
 
         var rootNames = new HashSet<string>(StringComparer.Ordinal);
@@ -161,6 +168,15 @@ internal sealed class DtoEmitter
             Class(type, schema, pointer);
         }
 
+        // A union may be found after its variants, so the interfaces are added in a second part of the class.
+        foreach (var variant in _implementations.Distinct().GroupBy(x => x.Class, x => x.Interface))
+        {
+            var type = variant.Key.Substring(variant.Key.LastIndexOf('.') + 1);
+            _ = _dtos.Append(
+                $"    public sealed partial class {type} : {string.Join(", ", variant)}\n    {{\n    }}\n\n"
+            );
+        }
+
         var source =
             "#nullable enable\n#pragma warning disable CS1591\nnamespace "
             + _space
@@ -172,6 +188,48 @@ internal sealed class DtoEmitter
             + "    }\n}\n";
 
         return new(source, roots, operations, _diagnostics);
+    }
+
+    /// <summary>All unions, so that a variant is a class even before its union is emitted.</summary>
+    private static IEnumerable<ApiSchema> Unions(ApiDefinition definition)
+    {
+        var pending = new Stack<ApiSchema?>(
+            definition
+                .Schemas.Select(x => x.Schema)
+                .Concat(
+                    definition.Operations.SelectMany(operation =>
+                        operation
+                            .Parameters.Select(x => x.Schema)
+                            .Concat(
+                                (operation.RequestBody?.Content ?? default)
+                                    .Concat(operation.Responses.SelectMany(x => x.Content))
+                                    .Select(x => x.Schema)
+                            )
+                            .OfType<ApiSchema>()
+                    )
+                )
+        );
+
+        while (pending.Count > 0)
+        {
+            if (pending.Pop() is not { } schema)
+            {
+                continue;
+            }
+
+            if (schema.Variants.Count > 0)
+            {
+                yield return schema;
+            }
+
+            pending.Push(schema.Items);
+            pending.Push(schema.AdditionalProperties);
+
+            foreach (var property in schema.Properties)
+            {
+                pending.Push(property.Schema);
+            }
+        }
     }
 
     private static bool IsJson(string contentType)
@@ -260,7 +318,21 @@ internal sealed class DtoEmitter
 
         if (schema.Reference is { } reference)
         {
-            return Component(reference, nesting + 1);
+            var target = Component(reference, nesting + 1);
+
+            // 'nullable' next to a composed reference.
+            return schema.Nullable && target.Type != Element ? target with { Nullable = true } : target;
+        }
+
+        if (schema.Variants.Count > 0)
+        {
+            return Union(schema, hint, nesting);
+        }
+
+        // The composer has reported it.
+        if (schema.OneOf.Count > 0)
+        {
+            return Any();
         }
 
         if (schema.Enum.Count > 0 && Enumeration(schema, hint, pointer) is { } enumeration)
@@ -284,8 +356,11 @@ internal sealed class DtoEmitter
 
         if (shape is null)
         {
+            // The name of a component is free while its own schema is shaped, an inline one cannot take it over.
+            var isVariant = _variants.Contains(hint) && !_types.Contains(hint);
             var isObject =
-                schema.Type == ApiType.Object
+                isVariant
+                || schema.Type == ApiType.Object
                 || (
                     schema.Type == ApiType.Any
                     && (schema.Properties.Count > 0 || schema.AdditionalProperties is not null)
@@ -303,7 +378,8 @@ internal sealed class DtoEmitter
                 return Any();
             }
             else if (
-                schema.Properties.Count == 0
+                !isVariant
+                && schema.Properties.Count == 0
                 && schema.Required.Count == 0
                 && (schema.AdditionalProperties is not null || schema.AdditionalPropertiesAllowed)
             )
@@ -335,6 +411,62 @@ internal sealed class DtoEmitter
         {
             Nullable = schema.Nullable,
         };
+    }
+
+    /// <summary>An interface which the class of every variant implements.</summary>
+    private Shape Union(ApiSchema schema, string hint, int nesting)
+    {
+        var type = Unique(_types, hint);
+        var full = "global::" + _space + "." + type;
+        var key = new Shape(full, string.Empty, string.Empty);
+        var index = Helper(key);
+        var property = Literal(schema.Discriminator!);
+        var expected = Literal("one of " + string.Join(", ", schema.Variants.Select(x => Literal(x.Value))));
+        var read = new StringBuilder();
+        var write = new StringBuilder();
+
+        _ = _dtos.Append($"    public interface {type}\n    {{\n    }}\n\n");
+
+        foreach (var variant in schema.Variants.GroupBy(x => x.Component, StringComparer.Ordinal))
+        {
+            var shape = Component(variant.Key, nesting + 1);
+            var helper = Helper(shape with { Nullable = false });
+            var values = variant.Select(x => Literal(x.Value)).ToList();
+            _implementations.Add((shape.Type, full));
+            _ = read.Append($"                {string.Join(" or ", values)} => R{helper}(ref reader, path),\n");
+            _ = write.Append(
+                $"                case {shape.Type} v:\n"
+                    + $"                    _Variant(writer, buffer => W{helper}(buffer, v), {property}, "
+                    + $"new string[] {{ {string.Join(", ", values)} }});\n"
+                    + "                    break;\n"
+            );
+        }
+
+        _ = _json.Append(
+            $$"""
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                    {
+                        _Expect(ref reader, {{Token}}StartObject, path, "an object");
+                        return _Discriminator(reader, {{property}}, path) switch
+                        {
+            {{read}}                _ => throw _Error(_Member(path, {{property}}), {{expected}}),
+                        };
+                    }
+
+                    private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{full}} value)
+                    {
+                        switch (value)
+                        {
+            {{write}}                default:
+                                throw new global::System.Text.Json.JsonException("unknown variant of a union");
+                        }
+                    }
+
+
+            """
+        );
+
+        return new(full, $"R{index}(ref reader, path)", $"W{index}(writer, value);", schema.Nullable);
     }
 
     private static Shape Text(string? format)
@@ -725,7 +857,7 @@ internal sealed class DtoEmitter
             other = "throw _Error(member, \"no additional property\");";
         }
 
-        _ = _dtos.Append($"    public sealed class {type}\n    {{\n{declarations}    }}\n\n");
+        _ = _dtos.Append($"    public sealed partial class {type}\n    {{\n{declarations}    }}\n\n");
         _ = _json.Append(
             $$"""
                     private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
@@ -763,6 +895,11 @@ internal sealed class DtoEmitter
         for (var i = 0; i < MaxNesting && schema.Reference is { } name; i++)
         {
             if (!_components.TryGetValue(name, out var target))
+            {
+                break;
+            }
+
+            if (schema.ReadOnly || schema.WriteOnly)
             {
                 break;
             }
@@ -854,7 +991,64 @@ internal sealed class DtoEmitter
                     reader.Read();
                 }
 
-                // Names come from the client and paths grow with every level, so both stay short.
+                // Reads ahead on a copy, the variant then reads the whole object.
+            private static string? _Discriminator(
+                global::System.Text.Json.Utf8JsonReader reader,
+                string property,
+                string path)
+            {
+                string? value = null;
+                while (reader.Read() && reader.TokenType == global::System.Text.Json.JsonTokenType.PropertyName)
+                {
+                    var found = _Text(ref reader, path) == property;
+                    reader.Read();
+                    if (found)
+                    {
+                        value = reader.TokenType == global::System.Text.Json.JsonTokenType.String
+                            ? _Text(ref reader, path)
+                            : null;
+                    }
+
+                    reader.Skip();
+                }
+
+                return value;
+            }
+
+            private static void _Variant(
+                global::System.Text.Json.Utf8JsonWriter writer,
+                global::System.Action<global::System.Text.Json.Utf8JsonWriter> write,
+                string property,
+                string[] values)
+            {
+                var buffer = new global::System.Buffers.ArrayBufferWriter<byte>();
+                using (var inner = new global::System.Text.Json.Utf8JsonWriter(buffer, _WriterOptions))
+                {
+                    write(inner);
+                }
+
+                using var document = global::System.Text.Json.JsonDocument.Parse(buffer.WrittenMemory);
+                var named = document.RootElement.TryGetProperty(property, out var current)
+                    && current.ValueKind == global::System.Text.Json.JsonValueKind.String
+                    && global::System.Array.IndexOf(values, current.GetString()) >= 0;
+                writer.WriteStartObject();
+                if (!named)
+                {
+                    writer.WriteString(property, values[0]);
+                }
+
+                foreach (var member in document.RootElement.EnumerateObject())
+                {
+                    if (named || !member.NameEquals(property))
+                    {
+                        member.WriteTo(writer);
+                    }
+                }
+
+                writer.WriteEndObject();
+            }
+
+            // Names come from the client and paths grow with every level, so both stay short.
             private static string _Member(string path, string name) =>
                 path.Length > 256 ? path : path + "." + (name.Length > 64 ? name.Substring(0, 64) : name);
 

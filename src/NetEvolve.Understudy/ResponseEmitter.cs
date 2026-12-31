@@ -568,6 +568,18 @@ internal sealed partial class ResponseEmitter
                     return Spend(written);
                 }
 
+                if (schema.Variants.Count > 0)
+                {
+                    return Variant(schema, pointer);
+                }
+
+                if (schema.OneOf.Count > 0)
+                {
+                    return schema
+                        .OneOf.Select((x, i) => Value(x, $"{pointer}/oneOf/{i}"))
+                        .FirstOrDefault(static x => x is not null);
+                }
+
                 return schema.Enum.Count > 0 ? Spend(schema.Enum[0]) : Generate(schema, pointer);
             }
             finally
@@ -579,6 +591,41 @@ internal sealed partial class ResponseEmitter
         {
             _path.ExceptWith(entered);
         }
+    }
+
+    /// <summary>The first variant with a finite value, named by the discriminator.</summary>
+    private string? Variant(ApiSchema union, string pointer)
+    {
+        foreach (var variant in union.Variants.GroupBy(static x => x.Component, StringComparer.Ordinal))
+        {
+            var text = Value(new ApiSchema { Reference = variant.Key }, pointer);
+
+            if (text is null)
+            {
+                continue;
+            }
+
+            // An example of another kind is sent as written, Check has reported it.
+            if (JsonNode.Parse(text) is not JsonObject members)
+            {
+                return text;
+            }
+
+            if (
+                members[union.Discriminator!] is JsonValue value
+                && value.TryGetValue<string>(out var name)
+                && variant.Any(x => x.Value == name)
+            )
+            {
+                return text;
+            }
+
+            members[union.Discriminator!] = variant.First().Value;
+
+            return members.ToJsonString();
+        }
+
+        return null;
     }
 
     private string Spend(string value)
@@ -756,7 +803,7 @@ internal sealed partial class ResponseEmitter
                     continue;
                 }
 
-                if (!Follow(property.Schema).Nullable)
+                if (!property.Schema.Nullable && !Follow(property.Schema).Nullable)
                 {
                     Unsupported(location, "a required recursive property has no finite value, add an example");
                 }
@@ -795,10 +842,11 @@ internal sealed partial class ResponseEmitter
             return;
         }
 
+        var nullable = schema.Nullable;
         schema = Follow(schema);
         var matches = json[0] switch
         {
-            'n' => schema.Nullable || schema.Type == ApiType.Any,
+            'n' => nullable || schema.Nullable || schema.Type == ApiType.Any,
             '{' => schema.Type is ApiType.Object or ApiType.Any,
             '[' => schema.Type is ApiType.Array or ApiType.Any,
             '"' => schema.Type is ApiType.String or ApiType.Any,

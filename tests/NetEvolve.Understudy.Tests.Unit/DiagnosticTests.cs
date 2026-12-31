@@ -84,7 +84,6 @@ public class DiagnosticTests
     }
 
     [Test]
-    [Arguments("allOf", "'allOf': [ {} ]")]
     [Arguments("oneOf", "'oneOf': [ {} ]")]
     [Arguments("anyOf", "'anyOf': [ {} ]")]
     [Arguments("not", "'not': {}")]
@@ -94,6 +93,7 @@ public class DiagnosticTests
     [Arguments("maxItems", "'maxItems': 2")]
     [Arguments("minProperties", "'minProperties': 1")]
     [Arguments("maxProperties", "'maxProperties': 1")]
+    [Arguments("discriminator", "'required': [ 'a' ], 'discriminator': { 'propertyName': 'a' }")]
     public async Task Unsupported_schema_keyword_is_a_warning(string keyword, string schema)
     {
         var definition = Specs.Load("", $"'A': {{ {schema} }}");

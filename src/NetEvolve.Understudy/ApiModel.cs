@@ -132,6 +132,11 @@ internal enum ApiType
 
 internal sealed record ApiNamedSchema(string Name, ApiSchema Schema);
 
+/// <summary>One entry of a discriminator.</summary>
+/// <param name="Value">Value of the discriminator.</param>
+/// <param name="Component">Name of a schema in <see cref="ApiDefinition.Schemas"/>.</param>
+internal sealed record ApiVariant(string Value, string Component);
+
 /// <summary>Either a <see cref="Reference"/> or an inline schema. JSON values are kept as JSON text.</summary>
 internal sealed record ApiSchema
 {
@@ -149,6 +154,25 @@ internal sealed record ApiSchema
     public EquatableArray<string> Required { get; init; }
 
     public ApiSchema? Items { get; init; }
+
+    public EquatableArray<ApiSchema> AllOf { get; init; }
+
+    /// <summary>
+    /// <c>oneOf</c> or <c>anyOf</c>; after <see cref="SchemaComposer"/> only of a union without C# type.
+    /// </summary>
+    public EquatableArray<ApiSchema> OneOf { get; init; }
+
+    /// <summary>Whether <see cref="OneOf"/> holds only <c>anyOf</c>.</summary>
+    public bool IsAnyOf { get; init; }
+
+    /// <summary>Property which names the variant of a union.</summary>
+    public string? Discriminator { get; init; }
+
+    /// <summary><c>mapping</c> of the discriminator.</summary>
+    public EquatableArray<ApiVariant> Mapping { get; init; }
+
+    /// <summary>Values of the discriminator and their schemas, only of a union with C# type.</summary>
+    public EquatableArray<ApiVariant> Variants { get; init; }
 
     /// <summary>Schema of additional properties, <see langword="null"/> if not restricted to one.</summary>
     public ApiSchema? AdditionalProperties { get; init; }

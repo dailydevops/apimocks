@@ -13,7 +13,7 @@ public class GeneratorTests
     {
         var file = new Spec(
             "/repo/orders.json",
-            Specs.Document("", "'A': { 'allOf': [ {} ] }, 'B': { '$ref': 'b.json#/B' }")
+            Specs.Document("", "'A': { 'not': {} }, 'B': { '$ref': 'b.json#/B' }")
         );
 
         var diagnostics = Harness.Driver([file]).RunGenerators(Harness.Compilation).GetRunResult().Diagnostics;
@@ -23,9 +23,7 @@ public class GeneratorTests
             .That(string.Join(",", found.Select(d => $"{d.Id} {d.Severity}")))
             .IsEqualTo("UST0002 Error,UST0003 Warning");
         _ = await Assert.That(found[1].GetMessage(CultureInfo.InvariantCulture)).Contains("orders.json");
-        _ = await Assert
-            .That(found[1].GetMessage(CultureInfo.InvariantCulture))
-            .Contains("#/components/schemas/A/allOf");
+        _ = await Assert.That(found[1].GetMessage(CultureInfo.InvariantCulture)).Contains("#/components/schemas/A/not");
     }
 
     [Test]

@@ -54,7 +54,7 @@ public class DtoTests
         'parent':{'id':'11111111-2222-3333-4444-555555555555','state':'','note':'n'},'tags':['t',null]}
         """;
 
-    private static (Assembly Assembly, string Diagnostics) Compile(string paths, string? schemas = Schemas)
+    internal static (Assembly Assembly, string Diagnostics) Compile(string paths, string? schemas = Schemas)
     {
         var driver = Harness
             .Driver([new Spec("orders.json", Specs.Document(paths, schemas))])
@@ -75,7 +75,7 @@ public class DtoTests
         );
     }
 
-    private static object? Read(Assembly assembly, string root, string json) =>
+    internal static object? Read(Assembly assembly, string root, string json) =>
         assembly
             .GetType("Shop.Mocks.orders.Json", throwOnError: true)!
             .GetMethod("Read" + root)!
@@ -87,7 +87,7 @@ public class DtoTests
                 null
             );
 
-    private static string Write(Assembly assembly, string root, object? value) =>
+    internal static string Write(Assembly assembly, string root, object? value) =>
         Encoding.UTF8.GetString(
             (byte[])
                 assembly
