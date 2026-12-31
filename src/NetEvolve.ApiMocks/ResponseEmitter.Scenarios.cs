@@ -42,7 +42,11 @@ internal sealed partial class ResponseEmitter
                 Method(methods, response, index, pointer + "/responses/" + response.Status);
             }
 
-            _ = members.Append($"        public {type} {operation} {{ get; }} = new {type}();\n\n");
+            // Created on first use: a scenario usually configures only a few operations.
+            _ = members.Append(
+                $"        private {type}? _{operation};\n"
+                    + $"        public {type} {operation} => _{operation} ??= new {type}();\n\n"
+            );
             _ = types.Append(
                 $"        public sealed class {type} : {Runtime}MockOperationBuilder\n        {{\n"
                     + $"            internal {type}()\n            {{\n            }}\n\n"
@@ -59,7 +63,10 @@ internal sealed partial class ResponseEmitter
                     + RequestType(definition.Operations[index], index)
                     + "        }\n\n"
             );
-            _ = rules.Append($"            rules[{Literal(Key(name, operation))}] = {operation};\n");
+            _ = rules.Append(
+                $"            if (_{operation} is not null)\n            {{\n"
+                    + $"                rules[{Literal(Key(name, operation))}] = _{operation};\n            }}\n"
+            );
         }
 
         var mock =
