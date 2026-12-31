@@ -12,7 +12,13 @@ using Microsoft.AspNetCore.TestHost;
 
 public class ScenarioTests
 {
-    private sealed class Builder : MockOperationBuilder;
+    private sealed class Builder : MockOperationBuilder
+    {
+        public Builder() { }
+
+        public Builder(MockOperationBuilder source, Func<HttpContext, bool> predicate)
+            : base(source, predicate) { }
+    }
 
     private static MockScenario Scenario(string name, bool isDefault = false, params string[] operations) =>
         new(name, isDefault, rules =>
@@ -63,6 +69,32 @@ public class ScenarioTests
         _ = await Assert.That(body).IsEqualTo(expected);
         _ = await Assert.That(status).IsEqualTo(expected == "spec" ? 200 : 418);
         _ = await Assert.That(error).IsNull();
+    }
+
+    [Test]
+    [Arguments("once,once,once", null)]
+    [Arguments("once", "once,once")]
+    [Arguments(null, "once,once")]
+    [Arguments("once", null)]
+    public async Task Request_RepeatedScenario_IsTriedOnce(string? header, string? instance)
+    {
+        var calls = 0;
+        var scenario = new MockScenario("once", isDefault: true, rules =>
+        {
+            var builder = new Builder();
+            var restricted = new Builder(builder, _ =>
+            {
+                calls++;
+                return false;
+            });
+            restricted.RespondRaw(418, null, "");
+            rules["a"] = builder;
+        });
+
+        var (_, body, _) = await SendAsync([scenario], instance, "a", header);
+
+        _ = await Assert.That(body).IsEqualTo("spec");
+        _ = await Assert.That(calls).IsEqualTo(1);
     }
 
     [Test]
