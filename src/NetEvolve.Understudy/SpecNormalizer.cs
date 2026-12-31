@@ -15,6 +15,8 @@ internal static class SpecNormalizer
     /// <summary>Marks a Swagger 2.0 parameter whose <c>collectionFormat</c> is not evaluated.</summary>
     public const string CollectionFormat = "x-understudy-collectionFormat";
 
+    private const int MaxInlined = 4 * 1024 * 1024;
+
     private static readonly HashSet<string> _keywords = new(StringComparer.Ordinal)
     {
         "$comment",
@@ -66,6 +68,7 @@ internal static class SpecNormalizer
         _ = root.Remove("schemes");
 
         var shared = root["parameters"] as JsonObject;
+        var inlined = new Inlined();
 
         foreach (var parameter in shared?.ToList() ?? [])
         {
@@ -80,16 +83,37 @@ internal static class SpecNormalizer
             }
 
             var pointer = Append("#/paths", path.Key);
-            Parameters(item, pointer, shared, diagnostics);
+            Parameters(item, pointer, shared, inlined, diagnostics);
 
             foreach (var member in item.ToList())
             {
                 if (member.Value is JsonObject operation)
                 {
                     _ = operation.Remove("schemes");
-                    Parameters(operation, Append(pointer, member.Key), shared, diagnostics);
+                    Parameters(operation, Append(pointer, member.Key), shared, inlined, diagnostics);
                 }
             }
+        }
+    }
+
+    /// <summary>Total size of the copies of shared parameters, which bounds the memory of the compiler.</summary>
+    private sealed class Inlined
+    {
+        private readonly Dictionary<string, int> _sizes = new(StringComparer.Ordinal);
+        private long _total;
+
+        public bool Reported { get; set; }
+
+        public bool Add(string reference, JsonNode target)
+        {
+            if (!_sizes.TryGetValue(reference, out var size))
+            {
+                _sizes[reference] = size = target.ToJsonString().Length;
+            }
+
+            _total += size;
+
+            return _total <= MaxInlined;
         }
     }
 
@@ -274,6 +298,7 @@ internal static class SpecNormalizer
         JsonObject owner,
         string pointer,
         JsonObject? shared,
+        Inlined inlined,
         List<ApiDiagnostic> diagnostics
     )
     {
@@ -294,7 +319,22 @@ internal static class SpecNormalizer
                 && Text(target, "in") is "body" or "formData"
             )
             {
-                parameters[index] = target.DeepClone();
+                if (inlined.Add(reference, target))
+                {
+                    parameters[index] = target.DeepClone();
+                }
+                else if (!inlined.Reported)
+                {
+                    inlined.Reported = true;
+                    diagnostics.Add(
+                        new(
+                            ApiDiagnostic.Invalid,
+                            $"{pointer}/parameters/{index}",
+                            $"the shared parameters of type 'body' and 'formData' exceed {MaxInlined} characters "
+                                + "when copied into their operations"
+                        )
+                    );
+                }
             }
             else
             {
