@@ -1,12 +1,15 @@
 <Project>
   <PropertyGroup Label="Package settings">
     <Title>$(MSBuildProjectName)</Title>
-    <Description></Description>
-    <RepositoryUrl></RepositoryUrl>
-    <PackageProjectUrl></PackageProjectUrl>
+    <RepositoryUrl>https://github.com/dailydevops/understudy</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/dailydevops/understudy</PackageProjectUrl>
     <PackageReleaseNotes>$(PackageProjectUrl)/releases</PackageReleaseNotes>
-    <PackageTags></PackageTags>
-    <CopyrightYearStart>2024</CopyrightYearStart>
+    <PackageTags>openapi;swagger;mock;source-generator;testing</PackageTags>
+    <CopyrightYearStart>2026</CopyrightYearStart>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Publishing to NuGet.org is held until the maintainer enables it (issue #28). -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
   <PropertyGroup>
     <!-- Workaround, until https://github.com/GitTools/GitVersion/pull/4206 is released -->
