@@ -468,6 +468,7 @@ public class ScenarioTests
                         + "'/b': { 'get': { 'operationId': 'xBuilder', 'responses': { '200': { 'description': 'ok' } } } },"
                         + "'/c': { 'get': { 'operationId': 'ordersScenarioBuilder', 'responses': { '200': { 'description': 'ok' } } } }",
                     "'IordersScenario': { 'type': 'object', 'properties': { 'a': { 'type': 'string' } } },"
+                        + "'IordersBehavior': { 'type': 'object', 'properties': { 'a': { 'type': 'string' } } },"
                         + "'ordersScenarioBuilder': { 'type': 'object', 'properties': { 'a': { 'type': 'string' } } }"
                 )
             )
