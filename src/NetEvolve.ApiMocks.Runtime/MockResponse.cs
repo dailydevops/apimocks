@@ -13,6 +13,36 @@ public static class MockResponse
 {
     private const string ScenarioHeader = "X-Mock-Scenario";
 
+    /// <summary>
+    /// Handles one operation: checks the request like <see cref="MockRequest.AcceptAsync"/> and, if it is accepted,
+    /// answers it. Generated handlers only forward their constants, so that there is one state machine for all.
+    /// </summary>
+    /// <param name="context">Current request.</param>
+    /// <param name="parameters">Parameters to check.</param>
+    /// <param name="bodyRequired">Whether an empty body is rejected.</param>
+    /// <param name="readJson">Reads a JSON body, <see langword="null"/> if the body is not checked.</param>
+    /// <param name="operation">Key of the operation.</param>
+    /// <param name="status">Status of the response of the definition.</param>
+    /// <param name="contentType">Its content type, <see langword="null"/> without a body.</param>
+    /// <param name="body">Its body.</param>
+    /// <returns>A task which ends when the response is written.</returns>
+    public static async Task HandleAsync(
+        HttpContext context,
+        MockParameter[] parameters,
+        bool bodyRequired,
+        Action<ReadOnlyMemory<byte>>? readJson,
+        string operation,
+        int status,
+        string? contentType,
+        ReadOnlyMemory<byte> body
+    )
+    {
+        if (await MockRequest.AcceptAsync(context, parameters, bodyRequired, readJson).ConfigureAwait(false))
+        {
+            await WriteAsync(context, operation, status, contentType, body).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Sends status, content type and body.</summary>
     /// <param name="context">Current request.</param>
     /// <param name="status">Status code.</param>

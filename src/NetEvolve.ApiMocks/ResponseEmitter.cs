@@ -136,14 +136,13 @@ internal sealed partial class ResponseEmitter
             _ = members.Append(
                 $"\n        private static readonly {Runtime}MockParameter[] Parameters{number} =\n"
                     + $"            new {Runtime}MockParameter[] {{{Parameters(operation)} }};\n"
-                    + $"\n        private static async global::System.Threading.Tasks.Task Operation{number}("
-                    + "global::Microsoft.AspNetCore.Http.HttpContext context)\n        {\n"
-                    + $"            if (await {Runtime}MockRequest.AcceptAsync(\n"
-                    + $"                context, Parameters{number}, {bodyRequired}, {readJson}))\n            {{\n"
-                    + $"                await {Runtime}MockResponse.WriteAsync(context, "
-                    + $"{Literal(Key(name, names[index]))}, {status}, "
+                    + $"\n        private static global::System.Threading.Tasks.Task Operation{number}("
+                    + "global::Microsoft.AspNetCore.Http.HttpContext context) =>\n"
+                    + $"            {Runtime}MockResponse.HandleAsync(\n"
+                    + $"                context, Parameters{number}, {bodyRequired}, {readJson},\n"
+                    + $"                {Literal(Key(name, names[index]))}, {status}, "
                     + (contentType is null ? "null, default" : $"{Literal(contentType)}, Body{number}")
-                    + ");\n            }\n        }\n"
+                    + ");\n"
             );
 
             if (contentType is not null)
