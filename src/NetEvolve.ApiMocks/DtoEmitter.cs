@@ -233,9 +233,20 @@ internal sealed class DtoEmitter
                     public static {{type}} Read{{name}}(global::System.ReadOnlyMemory<byte> utf8Json)
                     {
                         var reader = _Start(utf8Json.Span);
-                        var value = R{{Helper(shape)}}(ref reader, "$");
-                        _End(ref reader);
-                        return value;
+                        try
+                        {
+                            var value = R{{Helper(shape)}}(ref reader, null);
+                            _End(ref reader);
+                            return value;
+                        }
+                        catch (global::System.Text.Json.JsonException)
+                        {
+                            // Rejected: read again, this time with the paths for the message.
+                            reader = _Start(utf8Json.Span);
+                            _ = R{{Helper(shape)}}(ref reader, "$");
+                            _End(ref reader);
+                            throw;
+                        }
                     }
 
                     public static byte[] Write{{name}}({{type}} value)
@@ -429,7 +440,7 @@ internal sealed class DtoEmitter
 
         _ = _json.Append(
             $$"""
-                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                     {
                         _Expect(ref reader, {{Token}}StartObject, path, "an object");
                         return _Discriminator(reader, {{property}}, path) switch
@@ -488,7 +499,7 @@ internal sealed class DtoEmitter
             var element = Helper(item);
             _ = _json.Append(
                 $$"""
-                        private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                        private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                         {
                             _Expect(ref reader, {{Token}}StartArray, path, "an array");
                             var list = new {{type}}();
@@ -531,7 +542,7 @@ internal sealed class DtoEmitter
             var element = Helper(item);
             _ = _json.Append(
                 $$"""
-                        private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                        private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                         {
                             _Expect(ref reader, {{Token}}StartObject, path, "an object");
                             var map = new {{type}}(global::System.StringComparer.Ordinal);
@@ -587,7 +598,7 @@ internal sealed class DtoEmitter
             _helpers.Add(key, index);
             _ = _json.Append(
                 $$"""
-                        private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path) =>
+                        private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path) =>
                             reader.TokenType == {{Token}}Null ? default({{key}}) : R{{inner}}(ref reader, path);
 
                         private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{key}} value)
@@ -617,7 +628,7 @@ internal sealed class DtoEmitter
         {
             _ = _json.Append(
                 $$"""
-                        private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path) =>
+                        private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path) =>
                             {{shape.Read}};
 
                         private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{key}} value)
@@ -718,7 +729,7 @@ internal sealed class DtoEmitter
 
         _ = _json.Append(
             $$"""
-                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                     {
                         _Expect(ref reader, {{Token}}{{token}}, path, {{expected}});
                         return {{get}} switch
@@ -856,7 +867,7 @@ internal sealed class DtoEmitter
         _ = _dtos.Append($"    public sealed partial class {type}\n    {{\n{declarations}    }}\n\n");
         _ = _json.Append(
             $$"""
-                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                     {
                         _Expect(ref reader, {{Token}}StartObject, path, "an object");
             {{locals}}            while (reader.Read() && reader.TokenType == {{Token}}PropertyName)
@@ -991,7 +1002,7 @@ internal sealed class DtoEmitter
             private static string? _Discriminator(
                 global::System.Text.Json.Utf8JsonReader reader,
                 string property,
-                string path)
+                string? path)
             {
                 string? value = null;
                 while (reader.Read() && reader.TokenType == global::System.Text.Json.JsonTokenType.PropertyName)
@@ -1045,21 +1056,25 @@ internal sealed class DtoEmitter
             }
 
             // Names come from the client and paths grow with every level, so both stay short.
-            private static string _Member(string path, string name) =>
-                path.Length > 256 ? path : path + "." + (name.Length > 64 ? name.Substring(0, 64) : name);
+            // Without a path nothing is built: only the message of a rejection needs it.
+            private static string? _Member(string? path, string name) =>
+                path is null || path.Length > 256
+                    ? path
+                    : path + "." + (name.Length > 64 ? name.Substring(0, 64) : name);
 
-            private static string _Item(string path, int index) => path.Length > 256 ? path : path + "[" + index + "]";
+            private static string? _Item(string? path, int index) =>
+                path is null || path.Length > 256 ? path : path + "[" + index + "]";
 
-            private static global::System.Text.Json.JsonException _Error(string path, string expected) =>
+            private static global::System.Text.Json.JsonException _Error(string? path, string expected) =>
                     new global::System.Text.Json.JsonException(path + ": expected " + expected);
 
-                private static global::System.Text.Json.JsonException _Missing(string path, string name) =>
+                private static global::System.Text.Json.JsonException _Missing(string? path, string name) =>
                     new global::System.Text.Json.JsonException(path + ": missing required property '" + name + "'");
 
                 private static void _Expect(
                     ref global::System.Text.Json.Utf8JsonReader reader,
                     global::System.Text.Json.JsonTokenType token,
-                    string path,
+                    string? path,
                     string expected)
                 {
                     if (reader.TokenType != token)
@@ -1068,7 +1083,7 @@ internal sealed class DtoEmitter
                     }
                 }
 
-                private static string _Text(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static string _Text(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     try
                     {
@@ -1080,30 +1095,30 @@ internal sealed class DtoEmitter
                     }
                 }
 
-                private static string _String(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static string _String(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a string");
                     return _Text(ref reader, path);
                 }
 
-                private static bool _Boolean(ref global::System.Text.Json.Utf8JsonReader reader, string path) =>
+                private static bool _Boolean(ref global::System.Text.Json.Utf8JsonReader reader, string? path) =>
                     reader.TokenType == global::System.Text.Json.JsonTokenType.True ? true
                     : reader.TokenType == global::System.Text.Json.JsonTokenType.False ? false
                     : throw _Error(path, "a boolean");
 
-                private static int _Int32(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static int _Int32(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "an integer");
                     return reader.TryGetInt32(out var value) ? value : throw _Error(path, "an integer");
                 }
 
-                private static long _Int64(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static long _Int64(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "an integer");
                     return reader.TryGetInt64(out var value) ? value : throw _Error(path, "an integer");
                 }
 
-                private static float _Single(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static float _Single(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "a number");
                     return reader.TryGetSingle(out var value) && float.IsFinite(value)
@@ -1111,7 +1126,7 @@ internal sealed class DtoEmitter
                         : throw _Error(path, "a number");
                 }
 
-                private static double _Double(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static double _Double(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "a number");
                     return reader.TryGetDouble(out var value) && double.IsFinite(value)
@@ -1119,7 +1134,7 @@ internal sealed class DtoEmitter
                         : throw _Error(path, "a number");
                 }
 
-                private static decimal _Decimal(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static decimal _Decimal(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "a number");
                     return reader.TryGetDecimal(out var value) ? value : throw _Error(path, "a number");
@@ -1127,7 +1142,7 @@ internal sealed class DtoEmitter
 
                 private static global::System.DateTimeOffset _DateTime(
                     ref global::System.Text.Json.Utf8JsonReader reader,
-                    string path)
+                    string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a date-time");
                     return reader.TryGetDateTimeOffset(out var value) ? value : throw _Error(path, "a date-time");
@@ -1135,7 +1150,7 @@ internal sealed class DtoEmitter
 
                 private static global::System.DateOnly _Date(
                     ref global::System.Text.Json.Utf8JsonReader reader,
-                    string path)
+                    string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a date");
                     return global::System.DateOnly.TryParseExact(
@@ -1148,13 +1163,13 @@ internal sealed class DtoEmitter
                         : throw _Error(path, "a date");
                 }
 
-                private static global::System.Guid _Guid(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static global::System.Guid _Guid(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a UUID");
                     return reader.TryGetGuid(out var value) ? value : throw _Error(path, "a UUID");
                 }
 
-                private static byte[] _Bytes(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                private static byte[] _Bytes(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                 {
                     _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "base64");
                     return reader.TryGetBytesFromBase64(out var value) ? value : throw _Error(path, "base64");
