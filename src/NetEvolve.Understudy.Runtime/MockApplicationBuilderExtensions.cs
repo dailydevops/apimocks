@@ -1,0 +1,115 @@
+namespace NetEvolve.Understudy.Runtime;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+/// <summary>Adds a mock to the request pipeline.</summary>
+public static class MockApplicationBuilderExtensions
+{
+    private const string ErrorHeader = "X-Mock-Error";
+
+    /// <summary>
+    /// Serves <paramref name="operations"/> and <c>GET /_mock/health</c>, separated by the local port of the
+    /// connection. Requests no operation answers get 404 or 405 with the header <c>X-Mock-Error</c>.
+    /// </summary>
+    /// <remarks>
+    /// The mock is terminal, middleware added afterwards is never reached. Connections without a local port, as
+    /// with an in-process test server, see the operations of all ports.
+    /// </remarks>
+    /// <param name="app">Application with routing services.</param>
+    /// <param name="operations">All operations of the mock.</param>
+    /// <returns><paramref name="app"/>.</returns>
+    /// <exception cref="ArgumentException">An operation is incomplete or uses a reserved path.</exception>
+    public static IApplicationBuilder UseUnderstudy(this IApplicationBuilder app, IEnumerable<MockOperation> operations)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(operations);
+
+        MockOperation[] all = [.. operations];
+        foreach (var operation in all)
+        {
+            Validate(operation);
+        }
+
+        // One routing table per port, so that 404 and 405 only consider the operations of that port.
+        foreach (var port in all.GroupBy(operation => operation.Port))
+        {
+            Branch(app, port.Key, [.. port]);
+        }
+
+        // ponytail: equal routes on two ports are ambiguous without a local port; a test host starts one API only.
+        Branch(app, 0, all);
+
+        // Reserved paths and ports without operations.
+        Branch(app, null, []);
+
+        return app;
+    }
+
+    private static void Validate(MockOperation operation)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(operation.Port, 1, nameof(operation));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(operation.Port, ushort.MaxValue, nameof(operation));
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation.Method, nameof(operation));
+        ArgumentNullException.ThrowIfNull(operation.Handler, nameof(operation));
+
+        if (operation.Path is not ['/', ..] || MockPaths.IsReserved(operation.Path))
+        {
+            throw new ArgumentException(
+                $"Path '{operation.Path}' must start with '/' and lie outside '{MockPaths.ReservedPrefix}'.",
+                nameof(operation)
+            );
+        }
+    }
+
+    private static void Branch(IApplicationBuilder app, int? port, MockOperation[] operations) =>
+        _ = app.MapWhen(
+            context =>
+                port is null
+                || (context.Connection.LocalPort == port && !MockPaths.IsReserved(context.Request.Path.Value ?? "")),
+            branch =>
+                branch
+                    .UseRouting()
+                    .Use(MarkRoutingErrorAsync)
+                    .UseEndpoints(endpoints =>
+                    {
+                        _ = Map(endpoints, HttpMethods.Get, MockPaths.ReservedPrefix + "/health", HealthAsync);
+
+                        foreach (var operation in operations)
+                        {
+                            _ = Map(endpoints, operation.Method, operation.Path, operation.Handler);
+                        }
+                    })
+        );
+
+    private static IEndpointConventionBuilder Map(
+        IEndpointRouteBuilder endpoints,
+        string method,
+        string path,
+        RequestDelegate handler
+    ) => endpoints.MapMethods(path, [method], handler).WithMetadata(MockEndpoint.Instance);
+
+    // Without one of our endpoints, routing answers itself: nothing matched (404) or only the method did not (405).
+    private static System.Threading.Tasks.Task MarkRoutingErrorAsync(HttpContext context, RequestDelegate next)
+    {
+        var endpoint = context.GetEndpoint();
+        if (endpoint?.Metadata.GetMetadata<MockEndpoint>() is null)
+        {
+            context.Response.Headers[ErrorHeader] = endpoint is null ? "route-not-found" : "method-not-allowed";
+        }
+
+        return next(context);
+    }
+
+    private static System.Threading.Tasks.Task HealthAsync(HttpContext context) =>
+        context.Response.WriteAsync("Healthy", context.RequestAborted);
+
+    private sealed class MockEndpoint
+    {
+        public static readonly MockEndpoint Instance = new();
+    }
+}

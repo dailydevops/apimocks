@@ -4,4 +4,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <Description>Runtime of NetEvolve.Understudy: routing, scenario selection, error responses and health.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
 </Project>
