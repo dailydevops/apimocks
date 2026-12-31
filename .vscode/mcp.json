@@ -1,0 +1,16 @@
+{
+  "servers": {
+    "NuGet Server": {
+      "type": "stdio",
+      "command": "dnx",
+      "args": [
+        "NuGet.Mcp.Server@1.4.23",
+        "--yes"
+      ]
+    },
+    "GitHub.com": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/"
+    }
+  }
+}
