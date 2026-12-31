@@ -3,7 +3,7 @@ namespace NetEvolve.ApiMocks.Runtime;
 using System.Collections.Generic;
 
 /// <summary>The mock of one definition, implemented by the generated class <c>{Name}Mock</c>.</summary>
-public interface IApiMocksMock
+public interface IApiMock
 {
     /// <summary>All operations of the definition.</summary>
     static abstract IReadOnlyList<MockOperation> Operations { get; }

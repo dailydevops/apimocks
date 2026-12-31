@@ -26,7 +26,7 @@ public sealed class MockHost : IAsyncDisposable
         string? scenario = null,
         CancellationToken cancellationToken = default
     )
-        where TMock : IApiMocksMock
+        where TMock : IApiMock
     {
         // Empty, so that neither settings files nor environment variables of the test run change the mock.
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
