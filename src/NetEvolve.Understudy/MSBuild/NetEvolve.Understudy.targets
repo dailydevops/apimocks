@@ -13,6 +13,75 @@
     <ContainerPort Include="@(UnderstudySpec->'%(Port)'->Distinct())" Exclude="8080" Type="tcp" />
   </ItemGroup>
 
+  <!-- A UnderstudySpec may be a URL. The build only reads its checked-in copy, loading it is a separate target:
+       dotnet build -t:UpdateUnderstudySpecs [-p:Spec=Name] -->
+  <UsingTask TaskName="NetEvolve.Understudy.UnderstudySpecs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <!-- The assemblies of the generator, so that both read definitions with the same parser. -->
+      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Microsoft.OpenApi.dll" />
+      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Microsoft.OpenApi.YamlReader.dll" />
+      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/SharpYaml.dll" />
+      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Memory.dll" />
+      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Text.Json.dll" />
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)UnderstudySpecs.cs" />
+    </Task>
+  </UsingTask>
+
+  <ItemGroup>
+    <!-- The copies are input of the build, they are not part of the published mock. -->
+    <Content Remove="specs/understudy.lock.json" />
+    <Content Remove="@(UnderstudySpec->'specs/%(Name).json');@(UnderstudySpec->'specs/%(Name).yaml')" />
+  </ItemGroup>
+
+  <Target Name="_UnderstudyUrlSpecs">
+    <ItemGroup>
+      <_UnderstudyUrlSpec Include="@(UnderstudySpec)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\A[A-Za-z][A-Za-z0-9+.\-]+://'))" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Replaces each URL with its copy, before anything reads AdditionalFiles. -->
+  <Target Name="_UnderstudySpecCopies" DependsOnTargets="_UnderstudyUrlSpecs" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_UnderstudySpecCopy Include="@(_UnderstudyUrlSpec->'$(MSBuildProjectDirectory)/specs/%(Name).json'->Exists())" />
+      <_UnderstudySpecCopy Include="@(_UnderstudyUrlSpec->'$(MSBuildProjectDirectory)/specs/%(Name).yaml'->Exists())" />
+      <AdditionalFiles Remove="@(_UnderstudyUrlSpec)" />
+      <AdditionalFiles Include="@(_UnderstudySpecCopy)" UnderstudySpec="true" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Checksums are only computed again if a copy, the lock file, the project or the set of URLs changed. -->
+  <Target Name="_UnderstudySpecState" DependsOnTargets="_UnderstudySpecCopies">
+    <Hash ItemsToHash="@(_UnderstudyUrlSpec->'%(Identity)|%(Name)');@(_UnderstudySpecCopy)">
+      <Output TaskParameter="HashResult" PropertyName="_UnderstudySpecHash" />
+    </Hash>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)understudy.specs.state" Lines="$(_UnderstudySpecHash)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target
+    Name="_VerifyUnderstudySpecs"
+    DependsOnTargets="_UnderstudySpecState"
+    BeforeTargets="PrepareForBuild"
+    Inputs="$(MSBuildAllProjects);$(IntermediateOutputPath)understudy.specs.state;@(_UnderstudySpecCopy);$(MSBuildProjectDirectory)/specs/understudy.lock.json"
+    Outputs="$(IntermediateOutputPath)understudy.specs.verified"
+  >
+    <NetEvolve.Understudy.UnderstudySpecs Condition="'@(_UnderstudyUrlSpec)' != ''" ProjectDirectory="$(MSBuildProjectDirectory)" Specs="@(_UnderstudyUrlSpec)">
+      <Output TaskParameter="Warned" PropertyName="_UnderstudySpecWarned" />
+    </NetEvolve.Understudy.UnderstudySpecs>
+    <!-- Without the stamp the next build checks again, so that a warning does not disappear. -->
+    <Touch Condition="'$(_UnderstudySpecWarned)' != 'True'" Files="$(IntermediateOutputPath)understudy.specs.verified" AlwaysCreate="true" />
+  </Target>
+
+  <Target Name="UpdateUnderstudySpecs" DependsOnTargets="_UnderstudyUrlSpecs">
+    <NetEvolve.Understudy.UnderstudySpecs
+      ProjectDirectory="$(MSBuildProjectDirectory)"
+      Specs="@(_UnderstudyUrlSpec)"
+      Update="true"
+      ParserFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
+      Only="$(Spec)"
+    />
+  </Target>
+
   <!-- PublishAot set here would be too late for restore, so the settings stay in the project and are only checked. -->
   <Target Name="ValidateUnderstudy" BeforeTargets="PrepareForBuild">
     <!-- MSBuild compares case-insensitively, the generator does not. -->

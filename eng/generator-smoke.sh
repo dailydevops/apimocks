@@ -7,8 +7,9 @@ repository="$(cd "$(dirname "$0")/.." && pwd)"
 operations="${1:-1000}"
 work="$(mktemp -d)"
 mock=''
+server=''
 # Windows cannot remove the folder of a running process, so wait until the mock has exited.
-trap '[[ -z "$mock" ]] || { kill "$mock" 2>/dev/null; wait "$mock" 2>/dev/null; } || true; rm -rf "$work"' EXIT
+trap '[[ -z "$mock" ]] || { kill "$mock" 2>/dev/null; wait "$mock" 2>/dev/null; } || true; [[ -z "$server" ]] || kill "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
 mkdir "$work/feed" "$work/consumer" "$work/mock" "$work/shop" "$work/shop.tests"
 
 # Windows runners use Git Bash; .NET needs native paths.
@@ -175,6 +176,82 @@ for url in 8080/stock 8081/orders 8081/refunds; do
 done
 kill "$mock"
 
+echo "== Spec by URL"
+# A local server stands in for the publisher of the definitions, http is allowed for localhost only.
+mkdir -p "$work/url" "$work/remote/yaml"
+cp "$work"/consumer/{global.json,nuget.config,Directory.*.props,Directory.Build.targets} "$work/url"
+cat > "$work/remote/openapi.json" <<'JSON'
+{"openapi":"3.0.3","info":{"title":"Payments","version":"1"},"paths":{"/payments":{"get":{"responses":{"200":{"description":"ok"}}}}}}
+JSON
+cp "$work/mock/orders.yaml" "$work/remote/yaml/orders.yaml"
+python="$(command -v python || command -v python3)"
+: > "$work/server.log"
+"$python" -u -m http.server 0 --bind 127.0.0.1 --directory "$(native "$work/remote")" > "$work/server.log" 2>&1 &
+server=$!
+port=''
+for ((i = 0; i < 60; i++)); do
+  port="$(sed -n 's/.* port \([0-9]*\).*/\1/p' "$work/server.log")"
+  [[ -z "$port" ]] || break
+  sleep 1
+done
+[[ -n "$port" ]] || { cat "$work/server.log"; exit 1; }
+
+cd "$work/url"
+# ?, * and / in the query are what MSBuild could mistake for a path or a wildcard.
+cat > Mock.csproj <<XML
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><MockHosting>Standalone</MockHosting>
+    <PaymentsUrl Condition="'\$(PaymentsUrl)' == ''">http://localhost:$port/openapi.json?sig=s3cret&amp;x=a/*</PaymentsUrl></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
+    <UnderstudySpec Include="\$(PaymentsUrl)" Name="Payments" />
+    <UnderstudySpec Include="http://127.0.0.1:$port/yaml/orders.yaml" Name="Orders" Port="8081" />
+  </ItemGroup>
+</Project>
+XML
+update() { dotnet build Mock.csproj -t:UpdateUnderstudySpecs "$@" > update.log 2>&1 || { cat update.log; return 1; }; }
+
+fails UST1005
+[[ ! -e specs ]]
+! grep -q 'GET ' "$work/server.log" || { echo 'a normal build accessed the network'; exit 1; }
+
+update -p:Spec=Payments
+[[ -f specs/Payments.json && ! -e specs/Orders.yaml ]]
+grep -qF '"GET /openapi.json?sig=s3cret&x=a/* HTTP' "$work/server.log" || { echo 'the URL was changed'; cat "$work/server.log"; exit 1; }
+update
+[[ -f specs/Orders.yaml ]]
+! grep -q 's3cret' specs/understudy.lock.json update.log || { echo 'the query string leaked'; exit 1; }
+
+echo '<html>maintenance</html>' > "$work/remote/openapi.json"
+! update > /dev/null || { echo 'an invalid download was accepted'; exit 1; }
+grep -q 'error UST1008' update.log
+grep -q '"/payments"' specs/Payments.json || { echo 'the old copy is gone'; exit 1; }
+
+# From here on nothing answers, the copies are all a build needs.
+kill "$server"
+server=''
+succeeds -p:EmitCompilerGeneratedFiles=true -p:CompilerGeneratedFilesOutputPath=obj/generated
+for name in Payments Orders; do
+  [[ -n "$(find obj/generated -name "$name.Scenarios.g.cs")" ]] || { echo "nothing generated for $name"; exit 1; }
+done
+content="$(dotnet msbuild Mock.csproj -getItem:Content | tr -d '\r')"
+! grep -q 'specs' <<< "$content" || { echo "the copies would be published: $content"; exit 1; }
+
+printf '\n' >> specs/Orders.yaml
+for _ in first second; do
+  succeeds
+  grep -q 'warning UST1006' build.log || { echo 'no warning for an edited copy'; exit 1; }
+done
+sed -i '$d' specs/Orders.yaml
+succeeds
+! grep -q 'UST1006' build.log
+fails UST1005 -p:PaymentsUrl=http://localhost:1/other.json
+succeeds
+rm specs/Orders.yaml
+fails UST1005
+fails UST1007 -p:PaymentsUrl=http://example.invalid/openapi.json
+
+cd "$work/mock"
 echo "== MockHost"
 # A test project referencing an AOT mock project, which itself does not know the testing package.
 for directory in shop shop.tests; do
