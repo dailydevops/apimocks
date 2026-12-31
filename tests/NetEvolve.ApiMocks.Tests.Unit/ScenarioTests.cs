@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -74,13 +75,22 @@ public class ScenarioTests
     }
 
     /// <summary>Starts the mock of the definition <c>orders</c> with the given scenario classes.</summary>
-    private static async Task<WebApplication> StartAsync(string scenarios, string? active = null, params Spec[] specs)
+    private static async Task<WebApplication> StartAsync(
+        string scenarios,
+        string? active = null,
+        CancellationToken cancellationToken = default,
+        params Spec[] specs
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, _, _) = Generate(scenarios, specs);
-        var problems = compiled.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning);
+        var problems = compiled
+            .GetDiagnostics(cancellationToken: cancellationToken)
+            .Where(d => d.Severity >= DiagnosticSeverity.Warning);
         using var stream = new MemoryStream();
 
-        if (problems.Any() || !compiled.Emit(stream).Success)
+        if (problems.Any() || !compiled.Emit(stream, cancellationToken: cancellationToken).Success)
         {
             throw new InvalidOperationException(string.Join("\n", problems));
         }
@@ -95,7 +105,7 @@ public class ScenarioTests
         _ = builder.WebHost.UseTestServer();
         var app = builder.Build();
         _ = app.UseApiMocks(operations, registered, active);
-        await app.StartAsync();
+        await app.StartAsync(cancellationToken: cancellationToken);
 
         return app;
     }
@@ -103,17 +113,20 @@ public class ScenarioTests
     private static async Task<(int Status, string? ContentType, string Body)> SendAsync(
         WebApplication app,
         string method,
-        string path
+        string path,
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         using var client = app.GetTestClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
-        using var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
 
         return (
             (int)response.StatusCode,
             response.Content.Headers.ContentType?.ToString(),
-            await response.Content.ReadAsStringAsync()
+            await response.Content.ReadAsStringAsync(cancellationToken: cancellationToken)
         );
     }
 
@@ -147,8 +160,16 @@ public class ScenarioTests
     [Arguments("r.Body?.Name == \"x\"", "/items/1", "{\"name\":\"x\"}", 409)]
     [Arguments("r.Body?.Name == \"x\"", "/items/1", "\uFEFF{\"name\":\"x\"}", 409)]
     [Arguments("r.Body is null", "/items/1", null, 409)]
-    public async Task When_TypedRequest_RestrictsTheResponse(string predicate, string path, string? body, int status)
+    public async Task When_TypedRequest_RestrictsTheResponse(
+        string predicate,
+        string path,
+        string? body,
+        int status,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var app = await StartAsync(
             $$"""
             [MockScenario("s", Default = true)]
@@ -157,21 +178,26 @@ public class ScenarioTests
                 public void Configure(ordersScenarioBuilder mock) => mock.UpdateItem.When(r => {{predicate}}).Respond409();
             }
             """,
-            specs: new Spec("orders.json", Specs.Document(Match))
+            specs: new Spec("orders.json", Specs.Document(Match)),
+            cancellationToken: cancellationToken
         );
         using var client = app.GetTestClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative));
         request.Headers.Add("x-tenant", Tenant);
         request.Content = body is null ? null : new StringContent(body, System.Text.Encoding.UTF8, "application/json");
 
-        using var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
 
         _ = await Assert.That((int)response.StatusCode).IsEqualTo(status);
     }
 
     [Test]
-    public async Task When_EveryKindOfParameterAndAnUncheckedBody_IsReadAsItsType()
+    public async Task When_EveryKindOfParameterAndAnUncheckedBody_IsReadAsItsType(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var app = await StartAsync(
             """
             [MockScenario("s", Default = true)]
@@ -217,7 +243,8 @@ public class ScenarioTests
                     } }
                     """
                 )
-            )
+            ),
+            cancellationToken: cancellationToken
         );
         using var client = app.GetTestClient();
         using var request = new HttpRequestMessage(
@@ -230,14 +257,18 @@ public class ScenarioTests
         request.Headers.Add("x-ids", "1, 2");
         request.Content = new ByteArrayContent([1, 2, 3]);
 
-        using var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
 
         _ = await Assert.That((int)response.StatusCode).IsEqualTo(409);
     }
 
     [Test]
-    public async Task When_Rules_WinInOrderBeforeTheUnrestrictedOneAndOtherScenarios()
+    public async Task When_Rules_WinInOrderBeforeTheUnrestrictedOneAndOtherScenarios(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var app = await StartAsync(
             """
             [MockScenario("first")]
@@ -259,18 +290,27 @@ public class ScenarioTests
                 public void Configure(ordersScenarioBuilder mock) => mock.GetOrder.RespondRaw(504, null, "");
             }
             """,
-            "first"
+            "first",
+            cancellationToken: cancellationToken
         );
 
         using var assert = Assert.Multiple();
-        _ = await Assert.That((await SendAsync(app, "POST", "/orders")).Status).IsEqualTo(501);
-        _ = await Assert.That((await SendAsync(app, "GET", "/orders/1")).Status).IsEqualTo(503);
-        _ = await Assert.That((await SendAsync(app, "GET", "/orders/2")).Status).IsEqualTo(504);
+        _ = await Assert
+            .That((await SendAsync(app, "POST", "/orders", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(501);
+        _ = await Assert
+            .That((await SendAsync(app, "GET", "/orders/1", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(503);
+        _ = await Assert
+            .That((await SendAsync(app, "GET", "/orders/2", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(504);
     }
 
     [Test]
-    public async Task Delay_WithoutResponse_DelaysTheDefaultResponse()
+    public async Task Delay_WithoutResponse_DelaysTheDefaultResponse(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var app = await StartAsync(
             """
             [MockScenario("slow", Default = true)]
@@ -282,12 +322,13 @@ public class ScenarioTests
                     mock.GetOrder.When(r => r.Id == "1").Delay(TimeSpan.FromMilliseconds(200)).RespondRaw(503, null, "");
                 }
             }
-            """
+            """,
+            cancellationToken: cancellationToken
         );
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var (created, _, _) = await SendAsync(app, "POST", "/orders");
+        var (created, _, _) = await SendAsync(app, "POST", "/orders", cancellationToken: cancellationToken);
         var first = watch.Elapsed;
-        var (order, _, _) = await SendAsync(app, "GET", "/orders/1");
+        var (order, _, _) = await SendAsync(app, "GET", "/orders/1", cancellationToken: cancellationToken);
         var second = watch.Elapsed - first;
 
         using var assert = Assert.Multiple();
@@ -298,8 +339,10 @@ public class ScenarioTests
     }
 
     [Test]
-    public async Task Generate_Mock_StartsThroughMockHost()
+    public async Task Generate_Mock_StartsThroughMockHost(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, _, _) = Generate(
             """
             [MockScenario("gone")]
@@ -310,7 +353,7 @@ public class ScenarioTests
             """
         );
         using var stream = new MemoryStream();
-        _ = await Assert.That(compiled.Emit(stream).Success).IsTrue();
+        _ = await Assert.That(compiled.Emit(stream, cancellationToken: cancellationToken).Success).IsTrue();
         var mock = Assembly.Load(stream.ToArray()).GetType("Shop.Mocks.orders.ordersMock", true)!;
         var start =
             (Task<MockHost>)
@@ -321,14 +364,22 @@ public class ScenarioTests
 
         await using var host = await start;
         using var client = host.CreateClient();
-        using var response = await client.PostAsync(new Uri("/orders", UriKind.Relative), null);
+        using var response = await client.PostAsync(
+            new Uri("/orders", UriKind.Relative),
+            null,
+            cancellationToken: cancellationToken
+        );
 
         _ = await Assert.That((int)response.StatusCode).IsEqualTo(204);
     }
 
     [Test]
-    public async Task Scenario_TypedResponses_AreSentForTheirOperationsOnly()
+    public async Task Scenario_TypedResponses_AreSentForTheirOperationsOnly(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var app = await StartAsync(
             """
             [MockScenario("missing")]
@@ -341,12 +392,13 @@ public class ScenarioTests
                 }
             }
             """,
-            "missing"
+            "missing",
+            cancellationToken: cancellationToken
         );
 
-        var order = await SendAsync(app, "GET", "/orders/1");
-        var report = await SendAsync(app, "GET", "/report");
-        var created = await SendAsync(app, "POST", "/orders");
+        var order = await SendAsync(app, "GET", "/orders/1", cancellationToken: cancellationToken);
+        var report = await SendAsync(app, "GET", "/report", cancellationToken: cancellationToken);
+        var created = await SendAsync(app, "POST", "/orders", cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(order).IsEqualTo((404, "application/problem+json", """{"title":"gone"}"""));
@@ -364,9 +416,12 @@ public class ScenarioTests
         string call,
         int status,
         string? contentType,
-        string body
+        string body,
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var app = await StartAsync(
             $$"""
             [MockScenario("s", Default = true)]
@@ -374,10 +429,11 @@ public class ScenarioTests
             {
                 public void Configure(ordersScenarioBuilder mock) => {{call}}
             }
-            """
+            """,
+            cancellationToken: cancellationToken
         );
 
-        var response = await SendAsync(app, "POST", "/orders");
+        var response = await SendAsync(app, "POST", "/orders", cancellationToken: cancellationToken);
 
         _ = await Assert.That(response).IsEqualTo((status, contentType, body));
     }
@@ -412,8 +468,13 @@ public class ScenarioTests
     [Arguments("mock.GetOrder.Respond500();")]
     [Arguments("mock.GetOrder.Respond404(\"text\");")]
     [Arguments("mock.Unknown.Respond200();")]
-    public async Task Scenario_ResponseWhichTheDefinitionDoesNotHave_DoesNotCompile(string call)
+    public async Task Scenario_ResponseWhichTheDefinitionDoesNotHave_DoesNotCompile(
+        string call,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, _, _) = Generate(
             $$"""
             [MockScenario("s")]
@@ -425,13 +486,19 @@ public class ScenarioTests
         );
 
         _ = await Assert
-            .That(compiled.GetDiagnostics().Count(d => d.Severity == DiagnosticSeverity.Error))
+            .That(
+                compiled
+                    .GetDiagnostics(cancellationToken: cancellationToken)
+                    .Count(d => d.Severity == DiagnosticSeverity.Error)
+            )
             .IsEqualTo(1);
     }
 
     [Test]
-    public async Task Scenario_ForSeveralDefinitions_IsSetUpForEach()
+    public async Task Scenario_ForSeveralDefinitions_IsSetUpForEach(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, diagnostics, sources) = Generate(
             """
             [MockScenario("s")]
@@ -452,13 +519,23 @@ public class ScenarioTests
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(diagnostics).IsEmpty();
-        _ = await Assert.That(compiled.GetDiagnostics().Any(d => d.Severity >= DiagnosticSeverity.Warning)).IsFalse();
+        _ = await Assert
+            .That(
+                compiled
+                    .GetDiagnostics(cancellationToken: cancellationToken)
+                    .Any(d => d.Severity >= DiagnosticSeverity.Warning)
+            )
+            .IsFalse();
         _ = await Assert.That(sources).Contains("\"Payments.GetP\"");
     }
 
     [Test]
-    public async Task Generate_NamesOfTheDefinitionClashingWithScenarioTypes_AreRenamed()
+    public async Task Generate_NamesOfTheDefinitionClashingWithScenarioTypes_AreRenamed(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, _, _) = Generate(
             "",
             new Spec(
@@ -475,7 +552,14 @@ public class ScenarioTests
         );
 
         _ = await Assert
-            .That(string.Join("\n", compiled.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning)))
+            .That(
+                string.Join(
+                    "\n",
+                    compiled
+                        .GetDiagnostics(cancellationToken: cancellationToken)
+                        .Where(d => d.Severity >= DiagnosticSeverity.Warning)
+                )
+            )
             .IsEmpty();
     }
 
@@ -492,13 +576,25 @@ public class ScenarioTests
     [Arguments("""[MockScenario("s")] public sealed class S { private S() { } }""", "NAM0011")]
     [Arguments("""[MockScenario("s")] public sealed class S(int a) { public int A => a; }""", "NAM0011")]
     [Arguments("""[MockScenario("s")] public sealed class S; [MockScenario("S")] public sealed class T;""", "NAM0012")]
-    public async Task Generate_InvalidScenario_ReportsDiagnostic(string scenarios, string expected)
+    public async Task Generate_InvalidScenario_ReportsDiagnostic(
+        string scenarios,
+        string expected,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, diagnostics, _) = Generate(scenarios);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(diagnostics).IsEqualTo(expected);
-        _ = await Assert.That(compiled.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)).IsFalse();
+        _ = await Assert
+            .That(
+                compiled
+                    .GetDiagnostics(cancellationToken: cancellationToken)
+                    .Any(d => d.Severity == DiagnosticSeverity.Error)
+            )
+            .IsFalse();
     }
 
     [Test]

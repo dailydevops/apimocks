@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -87,35 +88,50 @@ public class RequestValidationTests
         public string Reason => Body.Length == 0 ? "" : JsonElement.Parse(Body).GetProperty("error").GetString()!;
     }
 
-    private static async Task<Answer> Send(Action<HttpRequest> configure)
+    private static async Task<Answer> Send(Action<HttpRequest> configure, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = WebApplication.CreateSlimBuilder();
         _ = builder.WebHost.UseTestServer();
         await using var app = builder.Build();
         _ = app.UseApiMocks(_operations.Value);
-        await app.StartAsync();
+        await app.StartAsync(cancellationToken: cancellationToken);
 
-        var context = await app.GetTestServer().SendAsync(c => configure(c.Request));
+        var context = await app.GetTestServer()
+            .SendAsync(c => configure(c.Request), cancellationToken: cancellationToken);
         using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
 
         return new(
             context.Response.StatusCode,
             context.Response.Headers["X-Mock-Error"],
-            await reader.ReadToEndAsync()
+            await reader.ReadToEndAsync(cancellationToken: cancellationToken)
         );
     }
 
-    private static Task<Answer> Post(string path, byte[] body, string? contentType = "application/json") =>
-        Send(request =>
-        {
-            request.Method = "POST";
-            request.Path = path;
-            request.ContentType = contentType;
-            request.Body = new MemoryStream(body);
-        });
+    private static Task<Answer> Post(
+        string path,
+        byte[] body,
+        string? contentType = "application/json",
+        CancellationToken cancellationToken = default
+    ) =>
+        Send(
+            request =>
+            {
+                request.Method = "POST";
+                request.Path = path;
+                request.ContentType = contentType;
+                request.Body = new MemoryStream(body);
+            },
+            cancellationToken: cancellationToken
+        );
 
-    private static Task<Answer> Post(string path, string body, string? contentType = "application/json") =>
-        Post(path, Encoding.UTF8.GetBytes(Specs.Json(body)), contentType);
+    private static Task<Answer> Post(
+        string path,
+        string body,
+        string? contentType = "application/json",
+        CancellationToken cancellationToken = default
+    ) => Post(path, Encoding.UTF8.GetBytes(Specs.Json(body)), contentType, cancellationToken: cancellationToken);
 
     [Test]
     [Arguments("/orders", "{'id':1}", "application/json")]
@@ -128,9 +144,16 @@ public class RequestValidationTests
     [Arguments("/forms", "not multipart", "multipart/form-data; boundary=x")]
     [Arguments("/orders", "a=1", "application/x-www-form-urlencoded")]
     [Arguments("/plain", "{", "application/json")]
-    public async Task Valid_or_unchecked_body_gets_the_response(string path, string body, string? contentType)
+    public async Task Valid_or_unchecked_body_gets_the_response(
+        string path,
+        string body,
+        string? contentType,
+        CancellationToken cancellationToken = default
+    )
     {
-        var answer = await Post(path, body, contentType);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var answer = await Post(path, body, contentType, cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer).IsEqualTo(new Answer(201, null, ""));
     }
@@ -142,9 +165,16 @@ public class RequestValidationTests
     [Arguments("/orders", "", "the request body is required")]
     [Arguments("/notes", "{", "depth")]
     [Arguments("/forms", "", "the request body is required")]
-    public async Task Invalid_body_is_rejected_with_the_reason(string path, string body, string reason)
+    public async Task Invalid_body_is_rejected_with_the_reason(
+        string path,
+        string body,
+        string reason,
+        CancellationToken cancellationToken = default
+    )
     {
-        var answer = await Post(path, body);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var answer = await Post(path, body, cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(answer.Status).IsEqualTo(400);
@@ -153,15 +183,31 @@ public class RequestValidationTests
     }
 
     [Test]
-    public async Task Reason_with_client_controlled_names_is_bounded_and_encoded()
+    public async Task Reason_with_client_controlled_names_is_bounded_and_encoded(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var name = "\\r\\n<x>" + new string('a', 100_000);
         var smile = string.Concat(Enumerable.Repeat("\U0001F600", 1000));
 
-        var first = await Post("/orders", $"{{'id':1,'labels':{{'{name}':{{'{name}':'x'}}}}}}");
-        var second = await Post("/orders", $"{{'id':1,'labels':{{'{smile}':1}}}}");
+        var first = await Post(
+            "/orders",
+            $"{{'id':1,'labels':{{'{name}':{{'{name}':'x'}}}}}}",
+            cancellationToken: cancellationToken
+        );
+        var second = await Post(
+            "/orders",
+            $"{{'id':1,'labels':{{'{smile}':1}}}}",
+            cancellationToken: cancellationToken
+        );
         // Shifted by one, so that the cut falls inside a surrogate pair.
-        var third = await Post("/orders", $"{{'id':1,'labels':{{'a{smile}':1}}}}");
+        var third = await Post(
+            "/orders",
+            $"{{'id':1,'labels':{{'a{smile}':1}}}}",
+            cancellationToken: cancellationToken
+        );
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(first.Status).IsEqualTo(400);
@@ -176,18 +222,23 @@ public class RequestValidationTests
     [Test]
     [Arguments("/orders")]
     [Arguments("/plain")]
-    public async Task Body_above_the_limit_is_rejected(string path)
+    public async Task Body_above_the_limit_is_rejected(string path, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var bytes = new byte[Limit + 1];
         Array.Fill(bytes, (byte)' ');
 
-        var streamed = await Post(path, bytes);
-        var declared = await Send(request =>
-        {
-            request.Method = "POST";
-            request.Path = path;
-            request.ContentLength = Limit + 1;
-        });
+        var streamed = await Post(path, bytes, cancellationToken: cancellationToken);
+        var declared = await Send(
+            request =>
+            {
+                request.Method = "POST";
+                request.Path = path;
+                request.ContentLength = Limit + 1;
+            },
+            cancellationToken: cancellationToken
+        );
 
         using var assert = Assert.Multiple();
         foreach (var answer in new[] { streamed, declared })
@@ -198,36 +249,48 @@ public class RequestValidationTests
     }
 
     [Test]
-    public async Task Body_at_the_limit_is_accepted()
+    public async Task Body_at_the_limit_is_accepted(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var bytes = new byte[Limit];
         Array.Fill(bytes, (byte)' ');
         "{\"id\":1}"u8.CopyTo(bytes);
 
-        var answer = await Post("/orders", bytes);
+        var answer = await Post("/orders", bytes, cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer.Status).IsEqualTo(201);
     }
 
-    private static Task<Answer> Get(string path, string query, params (string Name, string Value)[] headers) =>
-        Send(request =>
-        {
-            request.Method = "GET";
-            request.Path = path;
-            request.QueryString = new QueryString(query);
-            foreach (var (name, value) in headers)
+    private static Task<Answer> Get(
+        string path,
+        string query,
+        CancellationToken cancellationToken,
+        params (string Name, string Value)[] headers
+    ) =>
+        Send(
+            request =>
             {
-                request.Headers[name] = value;
-            }
-        });
+                request.Method = "GET";
+                request.Path = path;
+                request.QueryString = new QueryString(query);
+                foreach (var (name, value) in headers)
+                {
+                    request.Headers[name] = value;
+                }
+            },
+            cancellationToken: cancellationToken
+        );
 
     [Test]
     [Arguments("?limit=-5")]
     [Arguments("?limit=1&ratio=1.5e3&all=true&day=2030-01-02&at=2030-01-02T03:04:05%2B01:00&state=done&size=2")]
     [Arguments("?limit=1&at=2030-01-02T03:04:05.5Z&tag=1&tag=2&csv=1,2")]
-    public async Task Valid_parameters_get_the_response(string query)
+    public async Task Valid_parameters_get_the_response(string query, CancellationToken cancellationToken = default)
     {
-        var answer = await Get("/items/1", query, ("X-Trace", Trace), ("X-Ids", "1, 2"));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var answer = await Get("/items/1", query, cancellationToken, ("X-Trace", Trace), ("X-Ids", "1, 2"));
 
         _ = await Assert.That(answer).IsEqualTo(new Answer(200, null, ""));
     }
@@ -244,9 +307,16 @@ public class RequestValidationTests
     [Arguments("/items/1", "?limit=1&state=closed", "query parameter 'state': expected one of open, done")]
     [Arguments("/items/1", "?limit=1&size=3", "query parameter 'size': expected one of 1, 2")]
     [Arguments("/items/1", "?limit=1&tag=1&tag=b", "query parameter 'tag': expected an integer")]
-    public async Task Invalid_parameters_are_rejected(string path, string query, string reason)
+    public async Task Invalid_parameters_are_rejected(
+        string path,
+        string query,
+        string reason,
+        CancellationToken cancellationToken = default
+    )
     {
-        var answer = await Get(path, query, ("X-Trace", Trace));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var answer = await Get(path, query, cancellationToken, ("X-Trace", Trace));
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(answer.Status).IsEqualTo(400);
@@ -258,14 +328,21 @@ public class RequestValidationTests
     [Arguments(null, null, "header parameter 'X-Trace' is required")]
     [Arguments("x", null, "header parameter 'X-Trace': expected a UUID")]
     [Arguments(Trace, "1,b", "header parameter 'X-Ids': expected an integer")]
-    public async Task Invalid_headers_are_rejected(string? trace, string? ids, string reason)
+    public async Task Invalid_headers_are_rejected(
+        string? trace,
+        string? ids,
+        string reason,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var headers = new[] { ("X-Trace", trace), ("X-Ids", ids) }
             .Where(header => header.Item2 is not null)
             .Select(header => (header.Item1, header.Item2!))
             .ToArray();
 
-        var answer = await Get("/items/1", "?limit=1", headers);
+        var answer = await Get("/items/1", "?limit=1", cancellationToken, headers);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(answer.Status).IsEqualTo(400);

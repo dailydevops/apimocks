@@ -9,21 +9,6 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis.CSharp;
 
-/// <summary>Generated handlers of one definition.</summary>
-/// <param name="Source">
-/// Members of the class <c>Definition</c>: <c>Operations</c>, one method <c>Operation{index}</c> per mapped operation
-/// with the index in <see cref="ApiDefinition.Operations"/>, the checked parameters and the response bodies.
-/// </param>
-/// <param name="Routes">The mocked operations.</param>
-/// <param name="Scenarios">The scenario interface and builder of the definition.</param>
-/// <param name="Diagnostics">Operations, media types and values which could not be generated as described.</param>
-internal sealed record ResponseResult(
-    string Source,
-    string Scenarios,
-    IReadOnlyList<ApiRoute> Routes,
-    IReadOnlyList<ApiDiagnostic> Diagnostics
-);
-
 /// <summary>
 /// Generates the routes of one definition, the checks of their requests and the response each of them sends without a
 /// scenario.
@@ -352,7 +337,7 @@ internal sealed partial class ResponseEmitter
         return true;
     }
 
-    /// <summary>Lowest defined 2xx, else <c>default</c> as 200, else the lowest defined at all.</summary>
+    /// <summary>Lowest defined 2xx, else <see langword="default"/> as 200, else the lowest defined at all.</summary>
     private static (int Status, ApiResponse? Response) Select(EquatableArray<ApiResponse> responses)
     {
         var ordered = responses

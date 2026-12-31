@@ -4,6 +4,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 
@@ -78,7 +79,7 @@ public static class MockResponse
 
             if (rule?.Delay > TimeSpan.Zero)
             {
-                return DelayedAsync(context, rule.Delay, status, contentType, body);
+                return DelayedAsync(context, rule.Delay, status, contentType, body, context.RequestAborted);
             }
         }
 
@@ -90,16 +91,22 @@ public static class MockResponse
         TimeSpan delay,
         int status,
         string? contentType,
-        ReadOnlyMemory<byte> body
+        ReadOnlyMemory<byte> body,
+        CancellationToken cancellationToken
     )
     {
+        // Nobody waits for the response anymore.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
         try
         {
-            await Task.Delay(delay, context.RequestAborted).ConfigureAwait(false);
+            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Nobody waits for the response anymore.
             return;
         }
 

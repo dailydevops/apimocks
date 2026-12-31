@@ -293,6 +293,8 @@ public sealed class ApiMocksSpecs : Microsoft.Build.Utilities.Task
     {
         for (var redirects = 0; redirects <= MaxRedirects; redirects++)
         {
+            token.ThrowIfCancellationRequested();
+
             // Redirects are followed here, so that every target is checked. A proxy would see local requests.
             using var handler = new HttpClientHandler
             {

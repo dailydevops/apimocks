@@ -236,7 +236,7 @@ internal sealed class ExampleValidator
     private static string Name(ApiType type) => $"'{type.ToString().ToLowerInvariant()}'";
 #pragma warning restore CA1308
 
-    /// <summary>Whether the schema restricts nothing about <c>null</c>.</summary>
+    /// <summary>Whether the schema restricts nothing about <see langword="null"/>.</summary>
     private static bool IsFree(ApiSchema schema) =>
         schema.Enum.Count == 0 && schema.OneOf.Count == 0 && schema.Types.Count == 0;
 

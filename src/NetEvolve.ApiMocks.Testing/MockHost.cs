@@ -28,6 +28,8 @@ public sealed class MockHost : IAsyncDisposable
     )
         where TMock : IApiMock
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Empty, so that neither settings files nor environment variables of the test run change the mock.
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         _ = builder.WebHost.UseTestServer();

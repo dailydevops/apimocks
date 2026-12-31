@@ -60,10 +60,19 @@ public class ScenarioTests
         string? header,
         string? instance,
         string operation,
-        string expected
+        string expected,
+        CancellationToken cancellationToken = default
     )
     {
-        var (status, body, error) = await SendAsync(Scenarios, instance, operation, header);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (status, body, error) = await SendAsync(
+            Scenarios,
+            instance,
+            operation,
+            header,
+            cancellationToken: cancellationToken
+        );
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(body).IsEqualTo(expected);
@@ -76,8 +85,14 @@ public class ScenarioTests
     [Arguments("once", "once,once")]
     [Arguments(null, "once,once")]
     [Arguments("once", null)]
-    public async Task Request_RepeatedScenario_IsTriedOnce(string? header, string? instance)
+    public async Task Request_RepeatedScenario_IsTriedOnce(
+        string? header,
+        string? instance,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var calls = 0;
         var scenario = new MockScenario("once", isDefault: true, rules =>
         {
@@ -91,7 +106,7 @@ public class ScenarioTests
             rules["a"] = builder;
         });
 
-        var (_, body, _) = await SendAsync([scenario], instance, "a", header);
+        var (_, body, _) = await SendAsync([scenario], instance, "a", header, cancellationToken: cancellationToken);
 
         _ = await Assert.That(body).IsEqualTo("spec");
         _ = await Assert.That(calls).IsEqualTo(1);
@@ -100,9 +115,14 @@ public class ScenarioTests
     [Test]
     [Arguments("unknown")]
     [Arguments("first,First")]
-    public async Task Request_UnknownScenarioInHeader_Returns400WithValidNames(string header)
+    public async Task Request_UnknownScenarioInHeader_Returns400WithValidNames(
+        string header,
+        CancellationToken cancellationToken = default
+    )
     {
-        var (status, body, error) = await SendAsync(Scenarios, null, "a", header);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (status, body, error) = await SendAsync(Scenarios, null, "a", header, cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(status).IsEqualTo(400);
@@ -115,11 +135,13 @@ public class ScenarioTests
     }
 
     [Test]
-    public async Task Request_ScenarioHeaderTooLong_Returns400()
+    public async Task Request_ScenarioHeaderTooLong_Returns400(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var header = string.Join(",", Enumerable.Repeat("first", 1000));
 
-        var (status, _, error) = await SendAsync(Scenarios, null, "a", header);
+        var (status, _, error) = await SendAsync(Scenarios, null, "a", header, cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(status).IsEqualTo(400);
@@ -174,23 +196,30 @@ public class ScenarioTests
         _ = await Assert.That(() => new Builder().RespondRaw(status, contentType, body)).Throws<ArgumentException>();
 
     [Test]
-    public async Task MockScenarios_Get_ListsNamesInOrder()
+    public async Task MockScenarios_Get_ListsNamesInOrder(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = WebApplication.CreateSlimBuilder();
         _ = builder.WebHost.UseTestServer();
         await using var app = builder.Build();
         _ = app.UseApiMocks([], Scenarios, null);
-        await app.StartAsync();
+        await app.StartAsync(cancellationToken: cancellationToken);
         using var client = app.GetTestClient();
 
-        var body = await client.GetStringAsync(new Uri("/_mock/scenarios", UriKind.Relative));
+        var body = await client.GetStringAsync(
+            new Uri("/_mock/scenarios", UriKind.Relative),
+            cancellationToken: cancellationToken
+        );
 
         _ = await Assert.That(body).IsEqualTo("""{"scenarios":["first","idle","second","y-default","z-default"]}""");
     }
 
     [Test]
-    public async Task Delay_AbortedRequest_EndsWithoutWaiting()
+    public async Task Delay_AbortedRequest_EndsWithoutWaiting(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = new Builder();
         _ = builder.Delay(TimeSpan.FromMinutes(10));
         var scenario = new MockScenario("slow", true, rules => rules["a"] = builder);
@@ -199,7 +228,9 @@ public class ScenarioTests
         context.RequestAborted = aborted.Token;
         context.Features.Set(new MockScenarioCatalog([scenario], null));
 
-        await MockResponse.WriteAsync(context, "a", 201, null, default).WaitAsync(TimeSpan.FromSeconds(30));
+        await MockResponse
+            .WriteAsync(context, "a", 201, null, default)
+            .WaitAsync(TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
 
         _ = await Assert.That(context.Response.StatusCode).IsEqualTo(200);
     }
@@ -216,9 +247,12 @@ public class ScenarioTests
         MockScenario[] scenarios,
         string? instance,
         string operation,
-        string? header
+        string? header,
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = WebApplication.CreateSlimBuilder();
         _ = builder.WebHost.UseTestServer();
         await using var app = builder.Build();
@@ -231,7 +265,7 @@ public class ScenarioTests
             scenarios,
             instance
         );
-        await app.StartAsync();
+        await app.StartAsync(cancellationToken: cancellationToken);
         using var client = app.GetTestClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/x", UriKind.Relative));
 
@@ -240,11 +274,11 @@ public class ScenarioTests
             _ = request.Headers.TryAddWithoutValidation("X-Mock-Scenario", header);
         }
 
-        using var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
 
         return (
             (int)response.StatusCode,
-            await response.Content.ReadAsStringAsync(),
+            await response.Content.ReadAsStringAsync(cancellationToken: cancellationToken),
             response.Headers.TryGetValues("X-Mock-Error", out var errors) ? errors.Single() : null
         );
     }
