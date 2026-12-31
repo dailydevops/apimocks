@@ -28,6 +28,7 @@ jobs:
             11.x
       - run: eng/public-specs.sh
         shell: bash
+
   image-size:
     name: Image size (${{ matrix.definition }})
     strategy:
