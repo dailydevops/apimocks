@@ -9,7 +9,7 @@ using NetEvolve.ApiMocks.Runtime;
 
 public sealed class RuleBuilder : MockOperationBuilder;
 
-public sealed class OrdersMock : IApiMocksMock
+public sealed class OrdersMock : IApiMock
 {
     public static IReadOnlyList<MockOperation> Operations =>
         [
