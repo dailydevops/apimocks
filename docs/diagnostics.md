@@ -67,6 +67,11 @@ Error. Two scenarios have the same name.
 Warning. An `example`, `examples` entry or `default` contradicts its schema. It is still sent as written. `format` is
 not checked.
 
+## UST0014
+
+Error. A class marked with `[MockBehavior]` cannot be created: it is abstract, generic, not visible to the project or
+has no parameterless constructor.
+
 ## UST1001
 
 Error. `MockHosting` is not `InProcess`, `Standalone` or `Container`.

@@ -13,7 +13,7 @@ The mock lives in its own project, can be referenced from tests and ships as a v
 
 ## Documentation
 
-- [Usage](docs/usage.md): template, definitions, scenarios, tests, container
+- [Usage](docs/usage.md): template, definitions, scenarios, behaviors, tests, container
 - [Concept](docs/concept.md)
 - [Diagnostics](docs/diagnostics.md)
 

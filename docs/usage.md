@@ -171,6 +171,92 @@ Scenarios are selected by, in this order of priority:
 Header and `Mock__Scenario` take a comma-separated list. An unknown name stops the start, in the header it is answered
 with 400 and the valid names.
 
+## Behaviors
+
+A behavior is a rule for all operations, whatever scenario is active. It is a class with `[MockBehavior]`, a
+parameterless constructor and `IMockBehavior`:
+
+```csharp
+namespace Shop.Mock;
+
+using System;
+using NetEvolve.Understudy.Runtime;
+
+[MockBehavior]
+public sealed class PositiveIds : IMockBehavior
+{
+    public void Configure(MockBehaviorBuilder mock) =>
+        mock.Parameters<long>(p => p.Name.EndsWith("id", StringComparison.OrdinalIgnoreCase))
+            .RejectWhen(id => id < 1, "must be 1 or greater");
+}
+```
+
+`GET /orders/0` is now answered with 400, the header `X-Mock-Error: invalid-request` and
+`{"error":"path parameter 'id': must be 1 or greater"}`. The value sent by the client is not repeated.
+
+> [!NOTE]
+> `EndsWith("id", StringComparison.OrdinalIgnoreCase)` also matches names such as `paid` or `grid`. A more exact filter:
+>
+> ```csharp
+> p => p.Name == "id"
+>     || p.Name.EndsWith("Id", StringComparison.Ordinal)
+>     || p.Name.EndsWith("_id", StringComparison.Ordinal)
+>     || p.Name.EndsWith("-id", StringComparison.Ordinal)
+> ```
+
+- **Order:** validation against the definition, then behaviors, then scenarios, then the response of the definition. A
+  behavior always applies, no scenario can switch it off. The first rejection wins: behaviors in the order of their class
+  names, rules in the order written.
+- **Parameters:** path, query and header parameters, of lists every item. Cookies, the headers `Accept`,
+  `Content-Type` and `Authorization`, and members of the body are not covered. Query parameters with another `style` or
+  `explode` than the default are not checked by the mock and behaviors do not see them either.
+- **Filter:** called once per parameter at startup, not per request. It sees `Name` (as in the definition),
+  `Location` and `Operation` (the name of the member of the scenario builder).
+- **Predicate:** called for every value, possibly in parallel.
+
+`Parameters<T>` concerns the parameters whose values a `T` can hold:
+
+| `T` | Parameters of the definition |
+|---|---|
+| `long` | all integers, also `int32` |
+| `int` | `integer` with format `int32` |
+| `double` | numbers and integers |
+| `bool`, `Guid`, `DateOnly`, `DateTimeOffset` | `boolean`, and `string` with format `uuid`, `date`, `date-time` |
+| `string` | `string` without one of these formats |
+
+An ID which the definition declares as `string` is therefore not covered by `Parameters<long>`.
+
+Another status and body than 400:
+
+```csharp
+mock.Parameters<long>(p => p.Name == "id")
+    .RejectWhen(id => id < 1, 404, "application/json", """{"title":"Not found"}""");
+```
+
+A rule which matches no parameter, a rule without `RejectWhen` and a behavior without rule stop the start.
+
+### Definitions and operations
+
+A class which implements only `IMockBehavior` applies to all definitions. With the generated interface
+`I<Name>Behavior` it applies to those definitions only; several are possible and one `Configure` serves all of them:
+
+| Interfaces of the class | Applies to |
+|---|---|
+| `IMockBehavior` | all definitions |
+| `IOrdersBehavior` | `Orders` only |
+| `IOrdersBehavior, IPaymentsBehavior` | exactly these two |
+
+```csharp
+[MockBehavior]
+public sealed class PositiveIds : IOrdersBehavior, IPaymentsBehavior
+{
+    public void Configure(MockBehaviorBuilder mock) =>
+        mock.Parameters<long>(p => p.Name == "id").RejectWhen(id => id < 1, "must be 1 or greater");
+}
+```
+
+One operation is selected in the filter: `p => p.Operation == "GetOrder" && p.Name == "id"`.
+
 ## Tests
 
 `NetEvolve.Understudy.Testing` runs one definition in process, without network. Reference it and the mock project from a
