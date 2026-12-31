@@ -104,9 +104,15 @@ internal sealed class DtoEmitter
 
             foreach (var parameter in operation.Parameters)
             {
+                // No type is emitted for a parameter, the handler checks it against a list of the values.
                 if (parameter.Schema is { } schema)
                 {
-                    _ = ShapeOf(schema, name + Pascal(parameter.Name, "Value") + "Parameter", pointer, 0);
+                    var values = schema.Items ?? schema;
+
+                    if (values.Enum.Count > 0 && EnumValues(values, out _, out _) is null)
+                    {
+                        ReportEnum(pointer);
+                    }
                 }
             }
 
@@ -128,12 +134,13 @@ internal sealed class DtoEmitter
                 {
                     if (entry.Schema is { } schema && IsJson(entry.ContentType))
                     {
+                        // Only the first media type of a part is served, further ones need no methods.
                         var root = Unique(rootNames, hint);
-                        var dto = Root(root, ShapeOf(schema, root, location, 0));
+                        var shape = ShapeOf(schema, root, location, 0);
 
                         if (!roots.ContainsKey((index, part)))
                         {
-                            roots.Add((index, part), dto);
+                            roots.Add((index, part), Root(root, shape));
                         }
                     }
                 }
@@ -627,11 +634,18 @@ internal sealed class DtoEmitter
     }
 
     /// <summary>String and integer enums, <see langword="null"/> if the values fit no C# enum.</summary>
-    private Shape? Enumeration(ApiSchema schema, string hint, string pointer)
+    private void ReportEnum(string pointer) =>
+        _diagnostics.Add(
+            new(ApiDiagnostic.Unsupported, pointer + "/enum", "only string and integer enums are enforced")
+        );
+
+    /// <summary>Reads the values of an enum.</summary>
+    /// <returns>The values of a string or integer enum, otherwise <see langword="null"/>.</returns>
+    private static List<string>? EnumValues(ApiSchema schema, out bool isText, out bool nullable)
     {
         var values = new List<string>();
-        var nullable = schema.Nullable;
-        var isText = schema.Type is ApiType.String or ApiType.Any;
+        nullable = schema.Nullable;
+        isText = schema.Type is ApiType.String or ApiType.Any;
         var isInteger = schema.Type == ApiType.Integer;
 
         foreach (var json in schema.Enum)
@@ -659,14 +673,18 @@ internal sealed class DtoEmitter
             }
         }
 
-        if (values.Count == 0 || !(isText || isInteger))
+        return values.Count > 0 && (isText || isInteger) ? values : null;
+    }
+
+    private Shape? Enumeration(ApiSchema schema, string hint, string pointer)
+    {
+        if (EnumValues(schema, out var isText, out var nullable) is not { } values)
         {
-            _diagnostics.Add(
-                new(ApiDiagnostic.Unsupported, pointer + "/enum", "only string and integer enums are enforced")
-            );
+            ReportEnum(pointer);
             return null;
         }
 
+        var isInteger = !isText;
         var type = Unique(_types, hint);
         var full = "global::" + _space + "." + type;
         var members = new HashSet<string>(StringComparer.Ordinal);

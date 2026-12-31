@@ -272,7 +272,7 @@ public class DtoTests
             _ = await Assert.That(Write(assembly, root, Read(assembly, root, json))).IsEqualTo(Specs.Json(json));
         }
 
-        _ = await Assert.That(assembly.GetType("Shop.Mocks.orders.CreateOrderIdParameter")).IsNotNull();
+        _ = await Assert.That(assembly.GetType("Shop.Mocks.orders.CreateOrderIdParameter")).IsNull();
         _ = await Assert.That(assembly.GetType("Shop.Mocks.orders.CreateOrderResponse200Item")).IsNotNull();
     }
 
