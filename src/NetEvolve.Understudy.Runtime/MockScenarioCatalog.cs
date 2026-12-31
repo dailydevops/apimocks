@@ -76,7 +76,8 @@ internal sealed class MockScenarioCatalog
             return false;
         }
 
-        foreach (var name in requested.Concat(_instance).Concat(_defaults))
+        // Each scenario once: a repeated name would run its predicates again, which read the whole body.
+        foreach (var name in requested.Concat(_instance).Concat(_defaults).Distinct(StringComparer.Ordinal))
         {
             if (_rules[name].TryGetValue(operation, out var rules))
             {
