@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs the generator and the runtime and consumes them from isolated projects outside of the repository.
+# Packs the generator, the runtime and the testing package and consumes them from isolated projects outside of the repository.
 # Usage: eng/generator-smoke.sh [operations-in-large-spec]
 set -euo pipefail
 
@@ -9,12 +9,12 @@ work="$(mktemp -d)"
 mock=''
 # Windows cannot remove the folder of a running process, so wait until the mock has exited.
 trap '[[ -z "$mock" ]] || { kill "$mock" 2>/dev/null; wait "$mock" 2>/dev/null; } || true; rm -rf "$work"' EXIT
-mkdir "$work/feed" "$work/consumer" "$work/mock"
+mkdir "$work/feed" "$work/consumer" "$work/mock" "$work/shop" "$work/shop.tests"
 
 # Windows runners use Git Bash; .NET needs native paths.
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 
-for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime; do
+for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime NetEvolve.Understudy.Testing; do
   dotnet pack "$repository/src/$project" -c Release -o "$(native "$work/feed")" \
     -p:IsPackable=true -p:Version=0.0.0-smoke
 done
@@ -174,3 +174,67 @@ for url in 8080/stock 8081/orders 8081/refunds; do
   echo "200 from $url"
 done
 kill "$mock"
+
+echo "== MockHost"
+# A test project referencing an AOT mock project, which itself does not know the testing package.
+for directory in shop shop.tests; do
+  cp "$work"/consumer/{global.json,nuget.config,Directory.*.props,Directory.Build.targets} "$work/$directory"
+done
+cp orders.yaml "$work/shop"
+cat > "$work/shop/Shop.csproj" <<'XML'
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <MockHosting>Container</MockHosting><PublishAot>true</PublishAot><InvariantGlobalization>true</InvariantGlobalization>
+    <ContainerFamily>resolute-chiseled</ContainerFamily><ContainerRepository>mocks/smoke</ContainerRepository></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
+    <UnderstudySpec Include="orders.yaml" Name="Orders" />
+  </ItemGroup>
+</Project>
+XML
+cat > "$work/shop/Missing.cs" <<'CS'
+using NetEvolve.Understudy.Runtime;
+using Shop.Orders;
+
+[MockScenario("missing")]
+public sealed class Missing : IOrdersScenario
+{
+    public void Configure(OrdersScenarioBuilder mock) =>
+        mock.GetOrdersId.When(r => r.Id == "4711").RespondRaw(404, "text/plain", "missing");
+}
+CS
+tunit="$(sed -n 's/.*Include="TUnit" Version="\([^"]*\)".*/\1/p' "$repository/Directory.Packages.props")"
+cat > "$work/shop.tests/Shop.Tests.csproj" <<XML
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NetEvolve.Understudy.Testing" Version="0.0.0-smoke" />
+    <PackageReference Include="TUnit" Version="$tunit" />
+    <ProjectReference Include="../shop/Shop.csproj" />
+  </ItemGroup>
+</Project>
+XML
+cat > "$work/shop.tests/Tests.cs" <<'CS'
+using NetEvolve.Understudy.Testing;
+using Shop.Orders;
+
+public class Tests
+{
+    [Test]
+    public async Task Scenario_IsBoundToTheRequest()
+    {
+        await using var mock = await MockHost.StartAsync<OrdersMock>(scenario: "missing");
+        using var client = mock.CreateClient();
+        using var missing = await client.GetAsync("/orders/4711");
+        using var found = await client.GetAsync("/orders/1");
+
+        await Assert.That(((int)missing.StatusCode, (int)found.StatusCode)).IsEqualTo((404, 200));
+    }
+}
+CS
+cd "$work/shop.tests"
+dotnet test --project Shop.Tests.csproj -c Release > test.log 2>&1 || { cat test.log; exit 1; }
+grep -E 'total|succeeded' test.log
+deps="$(find "$work/shop/bin" -name Shop.deps.json)"
+[[ -n "$deps" ]] || { echo 'no Shop.deps.json'; exit 1; }
+! grep -qE 'Understudy\.Testing|TestHost' $deps || { echo 'the mock references the testing package'; exit 1; }

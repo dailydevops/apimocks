@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using NetEvolve.Understudy.Runtime;
+using NetEvolve.Understudy.Testing;
 
 public class ScenarioTests
 {
@@ -27,6 +28,7 @@ public class ScenarioTests
         '/orders/{id}': {
           'get': {
             'operationId': 'get-order',
+            'parameters': [ { 'name': 'id', 'in': 'path', 'required': true, 'schema': { 'type': 'string' } } ],
             'responses': {
               '200': { 'description': 'ok', 'content': { 'application/json': { 'example': { 'id': 'A-1' } } } },
               '404': { 'description': 'no', 'content': { 'application/problem+json': { 'schema':
@@ -72,9 +74,9 @@ public class ScenarioTests
     }
 
     /// <summary>Starts the mock of the definition <c>orders</c> with the given scenario classes.</summary>
-    private static async Task<WebApplication> StartAsync(string scenarios, string? active = null)
+    private static async Task<WebApplication> StartAsync(string scenarios, string? active = null, params Spec[] specs)
     {
-        var (compiled, _, _) = Generate(scenarios);
+        var (compiled, _, _) = Generate(scenarios, specs);
         var problems = compiled.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning);
         using var stream = new MemoryStream();
 
@@ -113,6 +115,215 @@ public class ScenarioTests
             response.Content.Headers.ContentType?.ToString(),
             await response.Content.ReadAsStringAsync()
         );
+    }
+
+    private const string Match = """
+        '/items/{item-id}': {
+          'post': {
+            'operationId': 'UpdateItem',
+            'parameters': [
+              { 'name': 'item-id', 'in': 'path', 'required': true, 'schema': { 'type': 'string' } },
+              { 'name': 'count', 'in': 'query', 'schema': { 'type': 'integer' } },
+              { 'name': 'tag', 'in': 'query', 'schema': { 'type': 'array', 'items': { 'type': 'string' } } },
+              { 'name': 'x-tenant', 'in': 'header', 'required': true, 'schema': { 'type': 'string', 'format': 'uuid' } }
+            ],
+            'requestBody': { 'content': { 'application/json': { 'schema':
+              { 'type': 'object', 'required': [ 'name' ], 'properties': { 'name': { 'type': 'string' } } } } } },
+            'responses': { '200': { 'description': 'ok' }, '409': { 'description': 'no' } }
+          }
+        }
+        """;
+
+    private const string Tenant = "00000000-0000-0000-0000-000000000001";
+
+    [Test]
+    [Arguments("r.ItemId == \"4711\"", "/items/4711", null, 409)]
+    [Arguments("r.ItemId == \"4711\"", "/items/1", null, 200)]
+    [Arguments("r.Count == 5L", "/items/1?count=5", null, 409)]
+    [Arguments("r.Count == null", "/items/1", null, 409)]
+    [Arguments("r.Tag is [\"a\", \"b\"]", "/items/1?tag=a&tag=b", null, 409)]
+    [Arguments("r.Tag == null", "/items/1", null, 409)]
+    [Arguments("r.XTenant == new Guid(\"" + Tenant + "\")", "/items/1", null, 409)]
+    [Arguments("r.Body?.Name == \"x\"", "/items/1", "{\"name\":\"x\"}", 409)]
+    [Arguments("r.Body?.Name == \"x\"", "/items/1", "\uFEFF{\"name\":\"x\"}", 409)]
+    [Arguments("r.Body is null", "/items/1", null, 409)]
+    public async Task When_TypedRequest_RestrictsTheResponse(string predicate, string path, string? body, int status)
+    {
+        await using var app = await StartAsync(
+            $$"""
+            [MockScenario("s", Default = true)]
+            public sealed class S : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock) => mock.UpdateItem.When(r => {{predicate}}).Respond409();
+            }
+            """,
+            specs: new Spec("orders.json", Specs.Document(Match))
+        );
+        using var client = app.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative));
+        request.Headers.Add("x-tenant", Tenant);
+        request.Content = body is null ? null : new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+
+        using var response = await client.SendAsync(request);
+
+        _ = await Assert.That((int)response.StatusCode).IsEqualTo(status);
+    }
+
+    [Test]
+    public async Task When_EveryKindOfParameterAndAnUncheckedBody_IsReadAsItsType()
+    {
+        await using var app = await StartAsync(
+            """
+            [MockScenario("s", Default = true)]
+            public sealed class S : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock) =>
+                    mock.Upload.When(r =>
+                            r.Small == 1
+                            && r.Price == 1.5
+                            && r.Flag
+                            && r.Day == new DateOnly(2030, 1, 31)
+                            && r.At == new DateTimeOffset(2030, 1, 31, 12, 0, 0, TimeSpan.Zero)
+                            && r.XIds is [1L, 2L]
+                            && r.Raw == "a|b"
+                            && r.Id == "7"
+                            && r.Id2 == "q"
+                            && r.Body.Length == 3
+                        )
+                        .Respond409();
+            }
+            """,
+            specs: new Spec(
+                "orders.json",
+                Specs.Document(
+                    """
+                    '/u/{id}': { 'put': {
+                      'operationId': 'Upload',
+                      'parameters': [
+                        { 'name': 'id', 'in': 'path', 'required': true, 'schema': { 'type': 'string' } },
+                        { 'name': 'Id', 'in': 'query', 'schema': { 'type': 'string' } },
+                        { 'name': 'small', 'in': 'query', 'required': true, 'schema': { 'type': 'integer', 'format': 'int32' } },
+                        { 'name': 'price', 'in': 'query', 'required': true, 'schema': { 'type': 'number' } },
+                        { 'name': 'flag', 'in': 'query', 'required': true, 'schema': { 'type': 'boolean' } },
+                        { 'name': 'day', 'in': 'query', 'schema': { 'type': 'string', 'format': 'date' } },
+                        { 'name': 'at', 'in': 'query', 'schema': { 'type': 'string', 'format': 'date-time' } },
+                        { 'name': 'x-ids', 'in': 'header', 'required': true, 'schema': { 'type': 'array', 'items': { 'type': 'integer' } } },
+                        { 'name': 'raw', 'in': 'query', 'required': true, 'style': 'pipeDelimited', 'schema': { 'type': 'array', 'items': { 'type': 'string' } } },
+                        { 'name': 'filter', 'in': 'query', 'schema': { 'type': 'object' } },
+                        { 'name': 'session', 'in': 'cookie', 'schema': { 'type': 'string' } }
+                      ],
+                      'requestBody': { 'content': { 'application/octet-stream': {} } },
+                      'responses': { '200': { 'description': 'ok' }, '409': { 'description': 'no' } }
+                    } }
+                    """
+                )
+            )
+        );
+        using var client = app.GetTestClient();
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put,
+            new Uri(
+                "/u/7?Id=q&small=1&price=1.5&flag=true&day=2030-01-31&at=2030-01-31T12:00:00Z&raw=a|b",
+                UriKind.Relative
+            )
+        );
+        request.Headers.Add("x-ids", "1, 2");
+        request.Content = new ByteArrayContent([1, 2, 3]);
+
+        using var response = await client.SendAsync(request);
+
+        _ = await Assert.That((int)response.StatusCode).IsEqualTo(409);
+    }
+
+    [Test]
+    public async Task When_Rules_WinInOrderBeforeTheUnrestrictedOneAndOtherScenarios()
+    {
+        await using var app = await StartAsync(
+            """
+            [MockScenario("first")]
+            public sealed class First : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock)
+                {
+                    mock.CreateOrder.RespondRaw(500, null, "");
+                    mock.CreateOrder.When(_ => true).RespondRaw(501, null, "");
+                    mock.CreateOrder.When(_ => true).RespondRaw(502, null, "");
+                    mock.GetOrder.When(r => r.Id == "1").When(r => r.Id.Length == 1).RespondRaw(503, null, "");
+                    mock.GetOrder.When(r => r.Id == "2");
+                }
+            }
+
+            [MockScenario("second", Default = true)]
+            public sealed class Second : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock) => mock.GetOrder.RespondRaw(504, null, "");
+            }
+            """,
+            "first"
+        );
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That((await SendAsync(app, "POST", "/orders")).Status).IsEqualTo(501);
+        _ = await Assert.That((await SendAsync(app, "GET", "/orders/1")).Status).IsEqualTo(503);
+        _ = await Assert.That((await SendAsync(app, "GET", "/orders/2")).Status).IsEqualTo(504);
+    }
+
+    [Test]
+    public async Task Delay_WithoutResponse_DelaysTheDefaultResponse()
+    {
+        await using var app = await StartAsync(
+            """
+            [MockScenario("slow", Default = true)]
+            public sealed class Slow : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock)
+                {
+                    mock.CreateOrder.Delay(TimeSpan.FromMilliseconds(200));
+                    mock.GetOrder.When(r => r.Id == "1").Delay(TimeSpan.FromMilliseconds(200)).RespondRaw(503, null, "");
+                }
+            }
+            """
+        );
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var (created, _, _) = await SendAsync(app, "POST", "/orders");
+        var first = watch.Elapsed;
+        var (order, _, _) = await SendAsync(app, "GET", "/orders/1");
+        var second = watch.Elapsed - first;
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That((created, order)).IsEqualTo((201, 503));
+        // Timers may fire a few milliseconds early.
+        _ = await Assert.That(first).IsGreaterThan(TimeSpan.FromMilliseconds(150));
+        _ = await Assert.That(second).IsGreaterThan(TimeSpan.FromMilliseconds(150));
+    }
+
+    [Test]
+    public async Task Generate_Mock_StartsThroughMockHost()
+    {
+        var (compiled, _, _) = Generate(
+            """
+            [MockScenario("gone")]
+            public sealed class Gone : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock) => mock.CreateOrder.Respond204();
+            }
+            """
+        );
+        using var stream = new MemoryStream();
+        _ = await Assert.That(compiled.Emit(stream).Success).IsTrue();
+        var mock = Assembly.Load(stream.ToArray()).GetType("Shop.Mocks.orders.ordersMock", true)!;
+        var start =
+            (Task<MockHost>)
+                typeof(MockHost)
+                    .GetMethod(nameof(MockHost.StartAsync))!
+                    .MakeGenericMethod(mock)
+                    .Invoke(null, ["gone", default(System.Threading.CancellationToken)])!;
+
+        await using var host = await start;
+        using var client = host.CreateClient();
+        using var response = await client.PostAsync(new Uri("/orders", UriKind.Relative), null);
+
+        _ = await Assert.That((int)response.StatusCode).IsEqualTo(204);
     }
 
     [Test]

@@ -70,6 +70,7 @@ internal sealed class DtoEmitter
         // The scenario types share the namespace.
         _ = emitter._types.Add("I" + name + "Scenario");
         _ = emitter._types.Add(name + "ScenarioBuilder");
+        _ = emitter._types.Add(name + "Mock");
 
         return emitter.Run(name + "ScenarioBuilder");
     }
@@ -772,7 +773,7 @@ internal sealed class DtoEmitter
         return schema.ReadOnly || schema.WriteOnly;
     }
 
-    private static string Pascal(string text, string fallback)
+    internal static string Pascal(string text, string fallback)
     {
         var name = new StringBuilder(text.Length);
         var upper = true;
@@ -811,7 +812,7 @@ internal sealed class DtoEmitter
         return result;
     }
 
-    private static string Unique(HashSet<string> used, string name)
+    internal static string Unique(HashSet<string> used, string name)
     {
         // Names of nested inline schemas add up, identifiers of the compiler are limited.
         name = name.Length > 200 ? name.Substring(0, 200) : name;

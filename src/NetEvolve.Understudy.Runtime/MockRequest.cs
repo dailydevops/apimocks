@@ -2,6 +2,7 @@ namespace NetEvolve.Understudy.Runtime;
 
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -56,11 +57,96 @@ public static class MockRequest
             (CheckParameters(context, parameters) ?? CheckBody(context, body, bodyRequired, readJson)) is not { } reason
         )
         {
+            context.Features.Set(new RequestBody(WithoutMark(body)));
             return true;
         }
 
         await RejectAsync(context, StatusCodes.Status400BadRequest, "invalid-request", reason).ConfigureAwait(false);
         return false;
+    }
+
+    /// <summary>
+    /// The values of a parameter of an accepted request, for the typed request of <c>When</c>. Values which are no
+    /// <typeparamref name="T"/>, only possible for unchecked parameters, are left out.
+    /// </summary>
+    /// <typeparam name="T">Type of the value, of the items for a list.</typeparam>
+    /// <param name="context">Current request.</param>
+    /// <param name="location">Part of the request.</param>
+    /// <param name="name">Name as written in the definition.</param>
+    /// <param name="isList">Whether the value is a list.</param>
+    /// <returns>Empty without the parameter.</returns>
+    public static IReadOnlyList<T> Values<T>(
+        HttpContext context,
+        MockParameterLocation location,
+        string name,
+        bool isList
+    )
+        where T : IParsable<T>
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(name);
+
+        var values = new List<T>();
+
+        foreach (var item in Items(context, location, name, isList))
+        {
+            if (T.TryParse(item, CultureInfo.InvariantCulture, out var value))
+            {
+                values.Add(value);
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>The body of an accepted request without byte order mark, empty without one.</summary>
+    /// <param name="context">Current request.</param>
+    public static ReadOnlyMemory<byte> Body(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        return context.Features.Get<RequestBody>()?.Bytes ?? default;
+    }
+
+    /// <summary>Like <see cref="Body"/>, <see langword="null"/> unless it is a JSON body which was checked.</summary>
+    /// <param name="context">Current request.</param>
+    public static ReadOnlyMemory<byte>? JsonBody(HttpContext context)
+    {
+        var body = Body(context);
+
+        return body.Length > 0 && IsJson(context.Request.ContentType) ? body : default(ReadOnlyMemory<byte>?);
+    }
+
+    private static StringValues Raw(HttpContext context, MockParameterLocation location, string name) =>
+        location switch
+        {
+            MockParameterLocation.Path => new StringValues(context.Request.RouteValues[name] as string),
+            MockParameterLocation.Query => context.Request.Query[name],
+            _ => context.Request.Headers[name],
+        };
+
+    // Lists are repeated in the query and separated by commas elsewhere.
+    private static IEnumerable<string> Items(
+        HttpContext context,
+        MockParameterLocation location,
+        string name,
+        bool isList
+    )
+    {
+        foreach (var value in Raw(context, location, name))
+        {
+            if (isList && location != MockParameterLocation.Query)
+            {
+                foreach (var item in value!.Split(',', StringSplitOptions.TrimEntries))
+                {
+                    yield return item;
+                }
+            }
+            else
+            {
+                yield return value!;
+            }
+        }
     }
 
     /// <summary>Throws <see cref="JsonException"/> unless <paramref name="utf8Json"/> is one JSON value.</summary>
@@ -127,7 +213,7 @@ public static class MockRequest
 
         try
         {
-            readJson(body.Span.StartsWith("\uFEFF"u8) ? body[3..] : body);
+            readJson(WithoutMark(body));
             return null;
         }
         catch (JsonException exception)
@@ -135,6 +221,9 @@ public static class MockRequest
             return exception.Message;
         }
     }
+
+    private static ReadOnlyMemory<byte> WithoutMark(ReadOnlyMemory<byte> body) =>
+        body.Span.StartsWith("\uFEFF"u8) ? body[3..] : body;
 
     // Without a content type the body is taken for what the definition expects.
     private static bool IsJson(string? contentType)
@@ -156,12 +245,7 @@ public static class MockRequest
     {
         foreach (var parameter in parameters)
         {
-            var values = parameter.Location switch
-            {
-                MockParameterLocation.Path => new StringValues(context.Request.RouteValues[parameter.Name] as string),
-                MockParameterLocation.Query => context.Request.Query[parameter.Name],
-                _ => context.Request.Headers[parameter.Name],
-            };
+            var values = Raw(context, parameter.Location, parameter.Name);
             var location = parameter.Location switch
             {
                 MockParameterLocation.Path => "path",
@@ -179,20 +263,12 @@ public static class MockRequest
                 continue;
             }
 
-            foreach (var value in values)
+            foreach (var item in Items(context, parameter.Location, parameter.Name, parameter.IsList))
             {
-                var items =
-                    parameter.IsList && parameter.Location != MockParameterLocation.Query
-                        ? value!.Split(',', StringSplitOptions.TrimEntries)
-                        : [value!];
-
-                foreach (var item in items)
+                // The value itself is not repeated, only what the definition expects.
+                if (Expected(parameter, item) is { } expected)
                 {
-                    // The value itself is not repeated, only what the definition expects.
-                    if (Expected(parameter, item) is { } expected)
-                    {
-                        return $"{location} parameter '{parameter.Name}': expected {expected}";
-                    }
+                    return $"{location} parameter '{parameter.Name}': expected {expected}";
                 }
             }
         }
@@ -269,4 +345,6 @@ public static class MockRequest
 
         return MockResponse.WriteAsync(context, status, "application/json", body.WrittenMemory);
     }
+
+    private sealed record RequestBody(ReadOnlyMemory<byte> Bytes);
 }

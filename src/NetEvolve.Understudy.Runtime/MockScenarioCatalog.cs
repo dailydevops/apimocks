@@ -4,6 +4,7 @@ using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.AspNetCore.Http;
 
 /// <summary>All scenarios of a mock, set up once at startup and read only afterwards.</summary>
 internal sealed class MockScenarioCatalog
@@ -12,7 +13,7 @@ internal sealed class MockScenarioCatalog
     private const int MaxLength = 4096;
     private const int MaxNameLength = 100;
 
-    private readonly FrozenDictionary<string, FrozenDictionary<string, MockReply>> _replies;
+    private readonly FrozenDictionary<string, FrozenDictionary<string, MockRule[]>> _rules;
     private readonly string[] _instance;
     private readonly string[] _defaults;
 
@@ -29,8 +30,8 @@ internal sealed class MockScenarioCatalog
             }
         }
 
-        _replies = all.ToFrozenDictionary(scenario => scenario.Name, Replies, StringComparer.Ordinal);
-        Names = [.. _replies.Keys.Order(StringComparer.Ordinal)];
+        _rules = all.ToFrozenDictionary(scenario => scenario.Name, RulesOf, StringComparer.Ordinal);
+        Names = [.. _rules.Keys.Order(StringComparer.Ordinal)];
         _defaults =
         [
             .. all.Where(scenario => scenario.IsDefault)
@@ -43,7 +44,7 @@ internal sealed class MockScenarioCatalog
                 $"The active scenarios are longer than {MaxLength} characters in total."
             );
 
-        if (Array.Find(_instance, name => !_replies.ContainsKey(name)) is { } unknown)
+        if (Array.Find(_instance, name => !_rules.ContainsKey(name)) is { } unknown)
         {
             var shown = IsName(unknown) ? unknown : "(not a valid name)";
 
@@ -57,29 +58,34 @@ internal sealed class MockScenarioCatalog
     public IReadOnlyList<string> Names { get; }
 
     /// <summary>
-    /// The reply of the first active scenario which configured <paramref name="operation"/>: those of the header, of the
-    /// instance, then the default ones.
+    /// The first matching rule of the first active scenario which has one for <paramref name="operation"/>: those of
+    /// the header, of the instance, then the default ones.
     /// </summary>
     /// <returns><see langword="false"/> if the header is too long or names an unknown scenario.</returns>
-    public bool TrySelect(IReadOnlyList<string?> header, string operation, out MockReply? reply)
+    public bool TrySelect(IReadOnlyList<string?> header, string operation, HttpContext context, out MockRule? rule)
     {
-        reply = null;
+        rule = null;
 
         if (Split(header.Count == 0 ? null : string.Join(',', header)) is not { } requested)
         {
             return false;
         }
 
-        if (!Array.TrueForAll(requested, _replies.ContainsKey))
+        if (!Array.TrueForAll(requested, _rules.ContainsKey))
         {
             return false;
         }
 
         foreach (var name in requested.Concat(_instance).Concat(_defaults))
         {
-            if (_replies[name].TryGetValue(operation, out reply))
+            if (_rules[name].TryGetValue(operation, out var rules))
             {
-                break;
+                rule = Array.Find(rules, candidate => candidate.Predicate?.Invoke(context) != false);
+
+                if (rule is not null)
+                {
+                    break;
+                }
             }
         }
 
@@ -95,14 +101,15 @@ internal sealed class MockScenarioCatalog
         name.Length is > 0 and <= MaxNameLength
         && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
-    private static FrozenDictionary<string, MockReply> Replies(MockScenario scenario)
+    private static FrozenDictionary<string, MockRule[]> RulesOf(MockScenario scenario)
     {
         var builders = new Dictionary<string, MockOperationBuilder>(StringComparer.Ordinal);
         scenario.Configure(builders);
 
-        // A builder without response leaves the operation to the next scenario.
+        // A builder without rules leaves the operation to the next scenario.
         return builders
-            .Where(entry => entry.Value.Reply is not null)
-            .ToFrozenDictionary(entry => entry.Key, entry => entry.Value.Reply!, StringComparer.Ordinal);
+            .Select(entry => (entry.Key, Rules: entry.Value.Rules()))
+            .Where(entry => entry.Rules.Length > 0)
+            .ToFrozenDictionary(entry => entry.Key, entry => entry.Rules, StringComparer.Ordinal);
     }
 }

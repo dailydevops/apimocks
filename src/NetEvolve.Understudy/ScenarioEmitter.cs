@@ -9,6 +9,8 @@ using System.Text;
 /// <summary>Generates <c>I{Name}Scenario</c> and <c>{Name}ScenarioBuilder</c> of one definition.</summary>
 internal sealed partial class ResponseEmitter
 {
+    private const string Context = "global::Microsoft.AspNetCore.Http.HttpContext";
+
     /// <summary>Key of an operation in the scenarios, unique as the names of definitions and operations are.</summary>
     private static string Key(string definition, string operation) => definition + "." + operation;
 
@@ -43,18 +45,119 @@ internal sealed partial class ResponseEmitter
             _ = members.Append($"        public {type} {operation} {{ get; }} = new {type}();\n\n");
             _ = types.Append(
                 $"        public sealed class {type} : {Runtime}MockOperationBuilder\n        {{\n"
-                    + $"            internal {type}()\n            {{\n            }}\n{methods}        }}\n\n"
+                    + $"            internal {type}()\n            {{\n            }}\n\n"
+                    + $"            private {type}({type} source, global::System.Func<{Context}, bool> predicate)\n"
+                    + "                : base(source, predicate)\n            {\n            }\n\n"
+                    + $"            public {type} When(global::System.Func<Request, bool> predicate)\n"
+                    + "            {\n"
+                    + "                global::System.ArgumentNullException.ThrowIfNull(predicate);\n"
+                    + $"                return new {type}(this, context => predicate(new Request(context)));\n"
+                    + "            }\n\n"
+                    + $"            public new {type} Delay(global::System.TimeSpan delay)\n            {{\n"
+                    + "                _ = base.Delay(delay);\n                return this;\n            }\n"
+                    + methods
+                    + RequestType(definition.Operations[index], index)
+                    + "        }\n\n"
             );
             _ = rules.Append($"            rules[{Literal(Key(name, operation))}] = {operation};\n");
         }
 
+        var mock =
+            $"    public sealed class {name}Mock : {Runtime}IUnderstudyMock\n    {{\n"
+            + $"        private {name}Mock()\n        {{\n        }}\n\n"
+            + $"        static global::System.Collections.Generic.IReadOnlyList<{Runtime}MockOperation> "
+            + $"{Runtime}IUnderstudyMock.Operations =>\n            Definition.Operations;\n\n"
+            + $"        static global::System.Collections.Generic.IEnumerable<{Runtime}MockScenario> "
+            + $"{Runtime}IUnderstudyMock.CreateScenarios() =>\n            global::UnderstudyScenarios.Create();\n"
+            + "    }\n\n";
+
         return $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
+            + mock
             + $"    public interface I{name}Scenario\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
             + $"    public sealed class {builder}\n    {{\n        internal {builder}()\n        {{\n        }}\n\n"
             + members
             + types
             + "        internal void AddTo(global::System.Collections.Generic.IDictionary<string, "
             + $"{Runtime}MockOperationBuilder> rules)\n        {{\n{rules}        }}\n    }}\n}}\n";
+    }
+
+    /// <summary>The class <c>Request</c>, what the predicate of <c>When</c> sees.</summary>
+    private string RequestType(ApiOperation operation, int index)
+    {
+        var properties = new StringBuilder();
+        var assignments = new StringBuilder();
+        var used = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Body",
+            "Equals",
+            "Finalize",
+            "GetHashCode",
+            "GetType",
+            "MemberwiseClone",
+            "ReferenceEquals",
+            "Request",
+            "ToString",
+        };
+
+        foreach (var (parameter, kind, isList, _) in Described(operation))
+        {
+            var name = DtoEmitter.Unique(used, DtoEmitter.Pascal(parameter.Name, "Value"));
+            var type = kind switch
+            {
+                "WholeNumber" => "long",
+                "SmallWholeNumber" => "int",
+                "Number" => "double",
+                "Boolean" => "bool",
+                "Uuid" => "global::System.Guid",
+                "Date" => "global::System.DateOnly",
+                "DateTime" => "global::System.DateTimeOffset",
+                _ => "string",
+            };
+            var values =
+                $"{Runtime}MockRequest.Values<{type}>(context, {Runtime}MockParameterLocation.{parameter.In}, "
+                + $"{Literal(parameter.Name)}, {(isList ? "true" : "false")})";
+            // Only what was checked is certainly there.
+            var required =
+                parameter.Required && (parameter.IsDefaultStyle || parameter.In != ApiParameterLocation.Query);
+
+            if (isList)
+            {
+                type = $"global::System.Collections.Generic.IReadOnlyList<{type}>";
+                values = required ? values : $"{values} is {{ Count: > 0 }} v{name} ? v{name} : null";
+            }
+            else
+            {
+                values = required ? values + "[0]" : $"{values} is [var v{name}, ..] ? v{name} : null";
+            }
+
+            _ = properties.Append($"                public {type}{(required ? "" : "?")} {name} {{ get; }}\n\n");
+            _ = assignments.Append($"                    {name} = {values};\n");
+        }
+
+        if (operation.RequestBody is not null)
+        {
+            if (_roots.TryGetValue((index, "Request"), out var root))
+            {
+                var type = root.Type.TrimEnd('?') + "?";
+                _ = properties.Append($"                public {type} Body {{ get; }}\n\n");
+                _ = assignments.Append(
+                    $"                    Body = {Runtime}MockRequest.JsonBody(context) is {{ }} json\n"
+                        + $"                        ? global::{_space}.Json.Read{root.Name}(json)\n"
+                        + "                        : null;\n"
+                );
+            }
+            else
+            {
+                _ = properties.Append("                public global::System.ReadOnlyMemory<byte> Body { get; }\n\n");
+                _ = assignments.Append($"                    Body = {Runtime}MockRequest.Body(context);\n");
+            }
+        }
+
+        return "\n            public sealed class Request\n            {\n"
+            + properties
+            + $"                internal Request({Context} context)\n                {{\n"
+            + assignments
+            + "                }\n            }\n";
     }
 
     /// <summary>

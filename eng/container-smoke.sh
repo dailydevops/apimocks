@@ -67,6 +67,7 @@ expect() { # $1 = expected "body status", rest = curl arguments
 }
 
 expect 'Healthy 200' http://127.0.0.1:8081/_mock/health
+expect '{"scenarios":\["order-not-found"\]} 200' http://127.0.0.1:8080/_mock/scenarios
 expect '{"id":"A-1","quantity":1} 200' http://127.0.0.1:8080/orders/4711
 expect ' 201' -H 'Content-Type: application/json' -d '{"id":"A-2"}' http://127.0.0.1:8080/orders
 expect '*missing required property* 400' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/orders

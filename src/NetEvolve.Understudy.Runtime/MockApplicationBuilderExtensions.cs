@@ -13,7 +13,7 @@ public static class MockApplicationBuilderExtensions
     internal const string ErrorHeader = "X-Mock-Error";
 
     /// <summary>
-    /// Serves <paramref name="operations"/> without scenarios and <c>GET /_mock/health</c>, separated by the local port of the
+    /// Serves <paramref name="operations"/> without scenarios, with <c>GET /_mock/health</c> and <c>GET /_mock/scenarios</c>, separated by the local port of the
     /// connection. Requests no operation answers get 404 or 405 with the header <c>X-Mock-Error</c>.
     /// </summary>
     /// <remarks>
@@ -109,6 +109,10 @@ public static class MockApplicationBuilderExtensions
                     .UseEndpoints(endpoints =>
                     {
                         _ = Map(endpoints, HttpMethods.Get, MockPaths.ReservedPrefix + "/health", HealthAsync);
+
+                        _ = Map(endpoints, HttpMethods.Get, MockPaths.ReservedPrefix + "/scenarios", context =>
+                            MockResponse.WriteScenariosAsync(context, catalog.Names)
+                        );
 
                         foreach (var operation in operations)
                         {

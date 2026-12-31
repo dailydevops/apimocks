@@ -167,6 +167,10 @@ Generated values are always the same, never random, so tests are reproducible. R
 
 The header only helps if the system under test forwards it, which it usually does not. Therefore **request-bound scenarios** with `When(...)` are the recommended way.
 
+`When(...)` creates a rule of its own for one operation. Within a scenario the rules with `When` are tried in the order they were written and the first match wins; the rule without `When` applies if none matches. `Delay(...)` belongs to the rule it is called on, without a response it delays the one from the spec. A scenario without matching rule leaves the request to the next one. The request passed to the predicate has the path, query and header parameters and the body; enum values are read as their text or number.
+
+`GET /_mock/scenarios` returns `{"scenarios":[...]}` with all names in ordinal order.
+
 Any number of scenarios can be active, by header and `Mock__Scenario` as a comma-separated list. The levels complement each other in table order, within a list the first match wins. Default scenarios are ordered by name so the result is unambiguous.
 
 Unknown scenarios abort the start. By header they result in 400 with the list of valid names.

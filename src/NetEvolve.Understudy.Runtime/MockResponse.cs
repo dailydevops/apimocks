@@ -58,28 +58,75 @@ public static class MockResponse
 
         if (context.Features.Get<MockScenarioCatalog>() is { } catalog)
         {
-            if (!catalog.TrySelect(context.Request.Headers[ScenarioHeader], operation, out var reply))
+            if (!catalog.TrySelect(context.Request.Headers[ScenarioHeader], operation, context, out var rule))
             {
                 return RejectScenarioAsync(context, catalog.Names);
             }
 
-            if (reply is not null)
+            if (rule?.Reply is { } reply)
             {
                 (status, contentType, body) = reply;
+            }
+
+            if (rule?.Delay > TimeSpan.Zero)
+            {
+                return DelayedAsync(context, rule.Delay, status, contentType, body);
             }
         }
 
         return WriteAsync(context, status, contentType, body);
     }
 
+    private static async Task DelayedAsync(
+        HttpContext context,
+        TimeSpan delay,
+        int status,
+        string? contentType,
+        ReadOnlyMemory<byte> body
+    )
+    {
+        try
+        {
+            await Task.Delay(delay, context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // Nobody waits for the response anymore.
+            return;
+        }
+
+        await WriteAsync(context, status, contentType, body).ConfigureAwait(false);
+    }
+
+    /// <summary>The body of <c>GET /_mock/scenarios</c>.</summary>
+    internal static Task WriteScenariosAsync(HttpContext context, IReadOnlyList<string> names) =>
+        WriteScenariosAsync(context, StatusCodes.Status200OK, null, names);
+
     private static Task RejectScenarioAsync(HttpContext context, IReadOnlyList<string> names)
+    {
+        context.Response.Headers[MockApplicationBuilderExtensions.ErrorHeader] = "unknown-scenario";
+
+        return WriteScenariosAsync(
+            context,
+            StatusCodes.Status400BadRequest,
+            "unknown scenario in " + ScenarioHeader,
+            names
+        );
+    }
+
+    private static Task WriteScenariosAsync(HttpContext context, int status, string? error, IReadOnlyList<string> names)
     {
         var body = new ArrayBufferWriter<byte>();
 
         using (var writer = new Utf8JsonWriter(body))
         {
             writer.WriteStartObject();
-            writer.WriteString("error", "unknown scenario in " + ScenarioHeader);
+
+            if (error is not null)
+            {
+                writer.WriteString("error", error);
+            }
+
             writer.WriteStartArray("scenarios");
 
             foreach (var name in names)
@@ -91,8 +138,6 @@ public static class MockResponse
             writer.WriteEndObject();
         }
 
-        context.Response.Headers[MockApplicationBuilderExtensions.ErrorHeader] = "unknown-scenario";
-
-        return WriteAsync(context, StatusCodes.Status400BadRequest, "application/json", body.WrittenMemory);
+        return WriteAsync(context, status, "application/json", body.WrittenMemory);
     }
 }
