@@ -3,6 +3,8 @@
 # succeeds with every operation, or fails with diagnostics of the generator only.
 # The definitions are untrusted third-party data: they are not part of the repository, are downloaded from a fixed
 # commit, verified against their SHA-256 and only read by the generator.
+# With PUBLIC_SPECS_AOT=1 the mock is published as AOT container instead and its size is reported; needs Linux with
+# Docker and clang.
 # Usage: eng/public-specs.sh [name...]
 set -euo pipefail
 
@@ -46,6 +48,39 @@ echo '<Project />' > Directory.Build.props
 echo '<Project />' > Directory.Build.targets
 echo '<Project />' > Directory.Packages.props
 
+# The settings of samples/container. Reports the sizes, the limit of 50 MB is the one of the sample.
+publish_image() { # $1 = name, $2 = extension
+  local name="$1" image="mocks/specs-${1,,}" binary unpacked container
+  cat > "$name/$name.csproj" <<XML
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <MockHosting>Container</MockHosting>
+    <MockHttps>true</MockHttps>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ContainerFamily>resolute-chiseled</ContainerFamily>
+    <ContainerRepository>$image</ContainerRepository>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.0.0-specs" />
+    <ApiMocksSpec Include="$name.$2" />
+  </ItemGroup>
+</Project>
+XML
+  local start="$(date +%s)"
+  dotnet publish "$name/$name.csproj" -c Release -t:PublishContainer -p:ContainerImageTag=specs -tl:off \
+    > "$name/publish.log" 2>&1 || { echo "== $name: publish failed"; grep -m20 -E 'error' "$name/publish.log"; return 1; }
+  grep -q 'Generating native code' "$name/publish.log" || { echo "== $name: not compiled ahead of time"; return 1; }
+  binary="$(stat -c %s "$name"/bin/Release/net11.0/*/publish/"$name")"
+  container="$(docker create "$image:specs")"
+  unpacked="$(docker export "$container" | wc -c)"
+  docker rm "$container" >/dev/null
+  echo "== $name: published after $(($(date +%s) - start)) s"
+  echo "RESULT: $name binary size $binary bytes"
+  echo "RESULT: $name unpacked image size $unpacked bytes"
+}
+
 echo "$(uname -srm), $(getconf _NPROCESSORS_ONLN) processors, .NET SDK $(dotnet --version)"
 failed=0
 while read -r name extension operations sha url; do
@@ -56,6 +91,11 @@ while read -r name extension operations sha url; do
   spec="$name/$name.$extension"
   curl -fsS --proto =https --proto-redir =https --max-filesize 52428800 --max-time 300 -o "$spec" "$url"
   echo "$sha  $spec" | sha256sum -c --quiet -
+
+  if [[ "${PUBLIC_SPECS_AOT:-}" == 1 ]]; then
+    publish_image "$name" "$extension" || failed=1
+    continue
+  fi
 
   cat > "$name/$name.csproj" <<XML
 <Project Sdk="Microsoft.NET.Sdk">
