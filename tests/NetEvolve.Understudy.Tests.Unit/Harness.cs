@@ -60,7 +60,8 @@ internal static class Harness
     public static CSharpGeneratorDriver Driver(
         IEnumerable<AdditionalText> files,
         string hosting = "",
-        string rootNamespace = "Shop.Mocks"
+        string rootNamespace = "Shop.Mocks",
+        string https = ""
     ) =>
         (CSharpGeneratorDriver)
             CSharpGeneratorDriver.Create(
@@ -70,6 +71,7 @@ internal static class Harness
                     new(StringComparer.Ordinal)
                     {
                         ["build_property.MockHosting"] = hosting,
+                        ["build_property.MockHttps"] = https,
                         ["build_property.RootNamespace"] = rootNamespace,
                     }
                 ),
@@ -83,13 +85,14 @@ internal static class Harness
     public static (string Sources, string Diagnostics, string Errors) Run(
         string hosting,
         string rootNamespace,
-        Spec[] files
+        Spec[] files,
+        string https = ""
     )
     {
         var output = hosting is "Standalone" or "Container"
             ? Compilation.WithOptions(new CSharpCompilationOptions(OutputKind.ConsoleApplication))
             : Compilation;
-        var driver = Driver(files, hosting, rootNamespace)
+        var driver = Driver(files, hosting, rootNamespace, https)
             .RunGeneratorsAndUpdateCompilation(output, out var compiled, out _);
         var result = driver.GetRunResult();
 

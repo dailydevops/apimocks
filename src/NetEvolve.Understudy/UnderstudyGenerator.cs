@@ -13,7 +13,7 @@ using Microsoft.CodeAnalysis.Text;
 
 /// <summary>
 /// Reads the OpenAPI definitions passed as <c>AdditionalFiles</c> with the metadata <c>UnderstudySpec</c>, emits one
-/// namespace per definition and, depending on <c>MockHosting</c>, the entry point. DTOs come from
+/// namespace per definition and, depending on <c>MockHosting</c> and <c>MockHttps</c>, the entry point. DTOs come from
 /// <see cref="DtoEmitter"/>, routes, request checks and default responses from
 /// <see cref="ResponseEmitter"/>.
 /// </summary>
@@ -222,6 +222,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             static (provider, _) =>
                 (
                     Hosting: Property(provider.GlobalOptions, "MockHosting"),
+                    Https: Property(provider.GlobalOptions, "MockHttps") == "true",
                     RootNamespace: Property(provider.GlobalOptions, "RootNamespace")
                 )
         );
@@ -247,6 +248,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
                     input.Left.Right,
                     input.Right,
                     input.Left.Left.Right.Hosting,
+                    input.Left.Left.Right.Https,
                     Sanitize(input.Left.Left.Right.RootNamespace)
                 )
         );
@@ -267,6 +269,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         ImmutableArray<ScenarioClass> scenarios,
         ImmutableArray<BehaviorClass> behaviors,
         string hosting,
+        bool https,
         string rootNamespace
     )
     {
@@ -409,7 +412,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
 
         if (hosting is "Standalone" or "Container")
         {
-            Add("UnderstudyEntryPoint.g.cs", EntryPoint(hosting == "Container", ports));
+            Add("UnderstudyEntryPoint.g.cs", EntryPoint(hosting == "Container", https, ports));
         }
 
         void Forward(ApiDefinition definition, IEnumerable<ApiDiagnostic> diagnostics)
@@ -431,21 +434,23 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
     /// Only a container has to be reachable from other hosts, everything else stays on the loopback. This is decided
     /// at start, because a project with <c>MockHosting=Container</c> also runs on developer machines.
     /// </summary>
-    private static string EntryPoint(bool container, SortedSet<int> ports)
+    private static string EntryPoint(bool container, bool https, SortedSet<int> ports)
     {
         var (prefix, host) = container ? ("$", "{host}") : (string.Empty, "localhost");
         _ = ports.Remove(DefaultPort);
+        var scheme = https ? "https" : "http";
         var urls = string.Join(
             ", ",
             new[] { DefaultPort }
                 .Concat(ports)
-                .Select(port => FormattableString.Invariant($"{prefix}\"http://{host}:{port}\""))
+                .Select(port => FormattableString.Invariant($"{prefix}\"{scheme}://{host}:{port}\""))
         );
 
         return "internal static class UnderstudyEntryPoint\n{\n"
             + "    private static void Main(string[] args)\n    {\n"
             + "        var builder = global::Microsoft.AspNetCore.Builder.WebApplication.CreateSlimBuilder(args);\n"
             + (container ? ContainerHost : string.Empty)
+            + (https ? HttpsConfiguration : string.Empty)
             + "        global::Microsoft.AspNetCore.Hosting.HostingAbstractionsWebHostBuilderExtensions.UseUrls(\n"
             + "            builder.WebHost, "
             + urls
@@ -454,8 +459,24 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             + "        global::NetEvolve.Understudy.Runtime.MockApplicationBuilderExtensions.UseUnderstudy("
             + "app, operations, UnderstudyScenarios.Create(), app.Configuration[\"Mock:Scenario\"], "
             + "UnderstudyBehaviors.Create(), operations);\n"
-            + "        app.Run();\n    }\n}\n";
+            + (https ? RunHttps : "        app.Run();\n")
+            + "    }\n}\n";
     }
+
+    // The slim builder does not read certificates, neither the development certificate nor Kestrel:Certificates.
+    private const string HttpsConfiguration =
+        "        global::Microsoft.AspNetCore.Hosting.WebHostBuilderKestrelExtensions.UseKestrelHttpsConfiguration("
+        + "builder.WebHost);\n";
+
+    // Without a certificate the start fails. The message of Kestrel does not know how a container gets one.
+    private const string RunHttps =
+        "        try\n        {\n            app.Run();\n        }\n"
+        + "        catch (global::System.InvalidOperationException exception)\n        {\n"
+        + "            throw new global::System.InvalidOperationException(\n"
+        + "                \"The mock serves HTTPS only and could not start. Locally, create the development certificate \"\n"
+        + "                + \"with 'dotnet dev-certs https'. In a container, mount a certificate read-only and set \"\n"
+        + "                + \"Kestrel__Certificates__Default__Path, for PEM files also KeyPath.\",\n"
+        + "                exception);\n        }\n";
 
     // DOTNET_RUNNING_IN_CONTAINER is set by the .NET base images. Mock:ListenAny is the explicit opt-in elsewhere.
     private const string ContainerHost =

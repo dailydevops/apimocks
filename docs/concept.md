@@ -48,6 +48,7 @@ Create a project, preferably with `dotnet new understudy`:
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <MockHosting>Container</MockHosting>
+    <MockHttps>true</MockHttps>
 
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -194,7 +195,7 @@ A name consists of up to 100 letters, digits, `.`, `_` or `-` and is matched exa
 - Checked are the JSON body and the path, query and header parameters. Bodies of other content types such as forms and multipart are accepted unchecked. Cookies are not checked.
 - A body above 1 MiB: 413.
 - Further constraints such as `maxLength` or `pattern` follow after v1.
-- `GET /_mock/health` and `GET /_mock/scenarios` are reserved. The chiseled image has no shell, so health checks must come from outside over HTTP.
+- `GET /_mock/health` and `GET /_mock/scenarios` are reserved. The chiseled image has no shell, so health checks must come from outside over HTTP or HTTPS.
 
 ## 5. Architecture
 
@@ -221,7 +222,7 @@ payments.json ─┴─AdditionalFiles─▶ Generator ──C#──▶ Mock pr
 | `Standalone` | Plus a generated entry point with Kestrel |
 | `Container` | Plus a check that the AOT and container settings are complete |
 
-Without `MockHosting` the value is `InProcess`. A `Microsoft.NET.Sdk.Web` project then needs `<OutputType>Library</OutputType>`, because there is no entry point. The `Standalone` entry point listens on `localhost` only, `Container` on all interfaces.
+Without `MockHosting` the value is `InProcess`. A `Microsoft.NET.Sdk.Web` project then needs `<OutputType>Library</OutputType>`, because there is no entry point. The `Standalone` entry point listens on `localhost` only, `Container` on all interfaces. With `MockHttps` `true`, which the template sets, both serve HTTPS only; certificates are mounted or come from `dotnet dev-certs` and are never part of the image ([usage](usage.md#https)).
 
 AOT and container settings are visible in the project and come from the template. If the NuGet package set `PublishAot`, the value would not be known at restore, although the AOT compiler is loaded there **[to check]**.
 

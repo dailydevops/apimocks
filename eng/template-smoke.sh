@@ -34,7 +34,7 @@ XML
 dotnet new understudy -n My-Mock "${hive[@]}"
 cd My-Mock
 
-for setting in '<MockHosting>Container<' '<PublishAot>true<' '<InvariantGlobalization>true<' \
+for setting in '<MockHosting>Container<' '<MockHttps>true<' '<PublishAot>true<' '<InvariantGlobalization>true<' \
   '<ContainerFamily>resolute-chiseled<' '<ContainerRepository>mocks/my-mock<' 'Version="0.0.0-smoke"'; do
   grep -qF "$setting" My-Mock.csproj || { echo "missing in the project: $setting"; cat My-Mock.csproj; exit 1; }
 done
@@ -49,16 +49,29 @@ grep -q 'Generating native code' publish.log || { echo 'the mock was not compile
 [[ -s "$work/image.tar.gz" ]] || { cat publish.log; echo 'no container archive'; exit 1; }
 
 binary=(bin/Release/net11.0/*/publish/My-Mock)
-"${binary[0]}" > mock.log 2>&1 &
+
+# Without a certificate the start fails. An empty HOME has no development certificate, the user's one stays untouched.
+mkdir "$work/no-certificate"
+! HOME="$work/no-certificate" timeout 30 "${binary[0]}" > missing.log 2>&1 ||
+  { echo 'the mock started without a certificate'; exit 1; }
+grep -q "dotnet dev-certs https" missing.log && grep -q 'Kestrel__Certificates__Default__Path' missing.log ||
+  { echo 'no instruction for a missing certificate'; cat missing.log; exit 1; }
+
+# A certificate for this run only, it is removed with the work folder. Nothing is installed or trusted.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/dev.key" -out "$work/dev.pem" -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -addext 'basicConstraints=critical,CA:FALSE' 2>/dev/null
+Kestrel__Certificates__Default__Path="$work/dev.pem" Kestrel__Certificates__Default__KeyPath="$work/dev.key" \
+  "${binary[0]}" > mock.log 2>&1 &
 mock=$!
-curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/_mock/health
+curl -fsS --cacert "$work/dev.pem" --retry 30 --retry-delay 1 --retry-connrefused https://127.0.0.1:8080/_mock/health
 echo
+! curl -sS -m 10 http://127.0.0.1:8080/_mock/health || { echo 'the mock answers HTTP'; exit 1; }
 expect() { # $1 = expected "body status", rest = curl arguments
   local expected="$1" actual
   shift
-  actual="$(curl -sS -w ' %{http_code}' "$@")"
+  actual="$(curl -sS --cacert "$work/dev.pem" -w ' %{http_code}' "$@")"
   echo "$actual <- $*"
   [[ "$actual" == "$expected" ]] || { cat mock.log; exit 1; }
 }
-expect '{"id":"A-1","quantity":1} 200' http://127.0.0.1:8080/orders/4711
-expect '{"title":"Order not found"} 404' -H 'X-Mock-Scenario: order-not-found' http://127.0.0.1:8080/orders/4711
+expect '{"id":"A-1","quantity":1} 200' https://127.0.0.1:8080/orders/4711
+expect '{"title":"Order not found"} 404' -H 'X-Mock-Scenario: order-not-found' https://127.0.0.1:8080/orders/4711

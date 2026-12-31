@@ -2,6 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <MockHosting>Container</MockHosting>
+    <!-- HTTPS only. Set to false for HTTP, for example without a certificate. -->
+    <MockHttps>true</MockHttps>
 
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
