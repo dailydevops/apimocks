@@ -97,8 +97,6 @@ internal static class OpenApiLoader
             {
                 SpecNormalizer.Schemas(root, "#", isNameMap: false, tree);
             }
-
-            (text, isJson) = (root.ToJsonString(), true);
         }
 
         OpenApiDocument? document;
@@ -106,7 +104,11 @@ internal static class OpenApiLoader
 
         try
         {
-            (document, result) = OpenApiDocument.Parse(text, isJson ? "json" : "yaml", settings);
+            // The tree which is already read is not written and parsed again. Without one the reader names the error.
+            (document, result) =
+                raw is JsonObject
+                    ? Read(new OpenApiJsonReader().Read(raw, new Uri(OpenApiConstants.BaseRegistryUri), settings))
+                    : Read(OpenApiDocument.Parse(text, isJson ? "json" : "yaml", settings));
         }
         catch (OpenApiUnsupportedSpecVersionException exception)
         {
@@ -184,6 +186,9 @@ internal static class OpenApiLoader
 
         return definition;
     }
+
+    private static (OpenApiDocument?, OpenApiDiagnostic?) Read(ReadResult result) =>
+        (result.Document, result.Diagnostic);
 
     private static string? Version(JsonNode? raw, out bool isSwagger)
     {
