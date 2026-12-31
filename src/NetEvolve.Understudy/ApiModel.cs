@@ -154,6 +154,12 @@ internal sealed record ApiSchema
 
     public ApiType Type { get; init; }
 
+    /// <summary>
+    /// The accepted types where there are several, <see cref="Type"/> is <see cref="ApiType.Any"/> then. Only checked
+    /// against examples. The reader also turns a <c>oneOf</c> of simple types of 3.0 into them.
+    /// </summary>
+    public EquatableArray<ApiType> Types { get; init; }
+
     public bool Nullable { get; init; }
 
     public string? Format { get; init; }
