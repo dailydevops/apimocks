@@ -13,3 +13,4 @@ UST0006 | Understudy | Error | Invalid definition name
 UST0007 | Understudy | Error | Duplicate definition name
 UST0008 | Understudy | Error | Invalid port
 UST0009 | Understudy | Error | Reserved path
+UST0010 | Understudy | Error | Route conflict

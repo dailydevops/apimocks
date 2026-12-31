@@ -288,7 +288,7 @@ internal static class OpenApiLoader
                 url = path < 0 ? string.Empty : url.Substring(path);
             }
 
-            url = url.Trim('/');
+            url = RemoveDotSegments(url.Trim('/'));
 
             if (url.IndexOf('{') >= 0)
             {
@@ -296,6 +296,35 @@ internal static class OpenApiLoader
             }
 
             return url.Length == 0 ? string.Empty : "/" + url;
+        }
+
+        /// <summary>
+        /// A relative URL refers to the location of the served document, which is unknown: the root is assumed.
+        /// </summary>
+        private string RemoveDotSegments(string path)
+        {
+            var segments = new List<string>();
+
+            foreach (var segment in path.Split('/'))
+            {
+                if (segment == "..")
+                {
+                    if (segments.Count == 0)
+                    {
+                        Unsupported("#/servers/0/url", "'..' above the root is ignored");
+                    }
+                    else
+                    {
+                        segments.RemoveAt(segments.Count - 1);
+                    }
+                }
+                else if (segment != ".")
+                {
+                    segments.Add(segment);
+                }
+            }
+
+            return string.Join("/", segments);
         }
 
         private void MapPath(string path, IOpenApiPathItem element, List<ApiOperation> operations)

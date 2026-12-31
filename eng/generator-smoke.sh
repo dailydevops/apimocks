@@ -103,15 +103,21 @@ paths:
         '201': { description: created }
 YAML
 cp small.yaml "$work/mock/payments.yaml"
-cp small.yaml "$work/consumer/absolute.yaml"
+# Shares the default port with the orders under its own path, /refunds shares the custom port with the payments.
+sed 's|/orders|/stock|' small.yaml > "$work/mock/stock.yaml"
+sed 's|/orders|/refunds|' small.yaml > "$work/mock/refunds.yaml"
+sed 's|/orders|/absolute|' small.yaml > "$work/consumer/absolute.yaml"
 cd "$work/mock"
 cat > Mock.csproj <<'XML'
 <Project Sdk="Microsoft.NET.Sdk.Web">
-  <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework>
+    <PaymentsPort Condition="'$(PaymentsPort)' == ''">8081</PaymentsPort></PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
     <UnderstudySpec Include="orders.yaml" Name="Orders" />
-    <UnderstudySpec Include="payments.yaml" Name="Payments" Port="8081" />
+    <UnderstudySpec Include="payments.yaml" Name="Payments" Port="$(PaymentsPort)" />
+    <UnderstudySpec Include="stock.yaml" Name="Stock" />
+    <UnderstudySpec Include="refunds.yaml" Name="Refunds" Port="8081" />
     <UnderstudySpec Include="$(ExtraSpec)" Condition="'$(ExtraSpec)' != ''" />
   </ItemGroup>
 </Project>
@@ -142,9 +148,12 @@ succeeds -p:MockHosting=InProcess -p:OutputType=Library
 succeeds -p:MockHosting=InProcess -p:OutputType=Library "-p:ExtraSpec=$(native "$work/consumer/absolute.yaml")"
 grep -q 'warning UST1004' build.log || { echo 'no warning for an absolute path'; exit 1; }
 
+# Orders and payments both define POST /orders.
+fails UST0010 -p:MockHosting=InProcess -p:OutputType=Library -p:PaymentsPort=8080
+
 succeeds "${container[@]}"
 ports="$(dotnet msbuild Mock.csproj "${container[@]}" -getItem:ContainerPort | tr -d '\r')"
-grep -q '"Identity": "8081"' <<< "$ports" || { echo "no ContainerPort 8081: $ports"; exit 1; }
+[[ "$(grep -c '"Identity": "8081"' <<< "$ports")" == 1 ]] || { echo "not one ContainerPort 8081: $ports"; exit 1; }
 
 succeeds -p:MockHosting=Standalone
 dotnet bin/Release/net11.0/Mock.dll > mock.log 2>&1 &
@@ -159,4 +168,8 @@ echo "$response"
 response="$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' -d '{}' http://localhost:8080/orders)"
 echo "$response"
 [[ "$response" == *'missing required property'*' 400' ]]
+for url in 8080/stock 8081/orders 8081/refunds; do
+  curl -fsS -o /dev/null "http://localhost:$url" || { echo "no answer from $url"; exit 1; }
+  echo "200 from $url"
+done
 kill "$mock"
