@@ -65,8 +65,7 @@ public class BehaviorFilterTests
     public async Task Filter_ByPath_CoversAllItsMethods() =>
         await AssertAsync(mock => mock.Parameters<long>(p => p.Path == "/orders/{id}"), [400, 400, 400, 400, 400, 200]);
 
-    /// <param name="rule">Adds the rule.</param>
-    /// <param name="expected">Status of the ID 0 per entry of <see cref="Operations"/>.</param>
+    // Expected is the status of the ID 0 per entry of Operations.
     private static async Task AssertAsync(Func<MockBehaviorBuilder, MockParameterRule<long>> rule, int[] expected)
     {
         var builder = WebApplication.CreateSlimBuilder();
