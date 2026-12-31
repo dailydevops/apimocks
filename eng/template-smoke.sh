@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Packs the template and the packages, instantiates the template outside of the repository and publishes the project
+# with Native AOT and as container archive. Nothing is pushed anywhere. Needs Linux with clang.
+# Usage: eng/template-smoke.sh [publish arguments]
+set -euo pipefail
+
+repository="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+mock=''
+trap '[[ -z "$mock" ]] || kill "$mock" 2>/dev/null || true; rm -rf "$work"' EXIT
+export NUGET_PACKAGES="$work/packages"
+
+for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime NetEvolve.Understudy.Templates; do
+  dotnet pack "$repository/src/$project" -c Release -o "$work/feed" -p:IsPackable=true -p:Version=0.0.0-smoke
+done
+
+# Its own hive, so that the templates of the machine stay as they are.
+hive=(--debug:custom-hive "$work/hive")
+dotnet new install "$work/feed/NetEvolve.Understudy.Templates.0.0.0-smoke.nupkg" "${hive[@]}"
+
+# Outside of the repository, with a name which is neither a namespace nor an image repository.
+mkdir "$work/root"
+cd "$work/root"
+cp "$repository/global.json" .
+echo '<Project />' > Directory.Build.props
+echo '<Project />' > Directory.Build.targets
+echo '<Project />' > Directory.Packages.props
+cat > nuget.config <<XML
+<configuration><packageSources><clear />
+  <add key="local" value="$work/feed" />
+  <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+</packageSources></configuration>
+XML
+dotnet new understudy -n My-Mock "${hive[@]}"
+cd My-Mock
+
+for setting in '<MockHosting>Container<' '<PublishAot>true<' '<InvariantGlobalization>true<' \
+  '<ContainerFamily>resolute-chiseled<' '<ContainerRepository>mocks/my-mock<' 'Version="0.0.0-smoke"'; do
+  grep -qF "$setting" My-Mock.csproj || { echo "missing in the project: $setting"; cat My-Mock.csproj; exit 1; }
+done
+
+dotnet build -c Release -warnaserror
+
+# The container goes into an archive: no daemon and no registry.
+dotnet publish -c Release -t:PublishContainer -p:ContainerArchiveOutputPath="$work/image.tar.gz" \
+  -p:TrimmerSingleWarn=false "$@" > publish.log 2>&1 || { cat publish.log; exit 1; }
+! grep -E 'warning (IL|AOT)[0-9]+' publish.log || { echo 'AOT or trim warnings'; exit 1; }
+grep -q 'Generating native code' publish.log || { echo 'the mock was not compiled ahead of time'; exit 1; }
+[[ -s "$work/image.tar.gz" ]] || { cat publish.log; echo 'no container archive'; exit 1; }
+
+binary=(bin/Release/net11.0/*/publish/My-Mock)
+"${binary[0]}" > mock.log 2>&1 &
+mock=$!
+curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/_mock/health
+echo
+expect() { # $1 = expected "body status", rest = curl arguments
+  local expected="$1" actual
+  shift
+  actual="$(curl -sS -w ' %{http_code}' "$@")"
+  echo "$actual <- $*"
+  [[ "$actual" == "$expected" ]] || { cat mock.log; exit 1; }
+}
+expect '{"id":"A-1","quantity":1} 200' http://127.0.0.1:8080/orders/4711
+expect '{"title":"Order not found"} 404' -H 'X-Mock-Scenario: order-not-found' http://127.0.0.1:8080/orders/4711

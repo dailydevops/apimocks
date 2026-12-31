@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/NetEvolve.Understudy/NetEvolve.Understudy.csproj" />
     <Project Path="src/NetEvolve.Understudy.Runtime/NetEvolve.Understudy.Runtime.csproj" />
+    <Project Path="src/NetEvolve.Understudy.Templates/NetEvolve.Understudy.Templates.csproj" />
     <Project Path="src/NetEvolve.Understudy.Testing/NetEvolve.Understudy.Testing.csproj" />
   </Folder>
   <Folder Name="/tests/">
