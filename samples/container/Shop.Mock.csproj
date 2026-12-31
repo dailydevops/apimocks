@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Sample container mock with synthetic data. eng/container-smoke.sh publishes it against the packed packages. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <MockHosting>Container</MockHosting>
+
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ContainerFamily>resolute-chiseled</ContainerFamily>
+    <ContainerRepository>mocks/shop</ContainerRepository>
+
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- No package is published yet (issue #28), the version comes from the local feed. -->
+    <UnderstudyVersion Condition="'$(UnderstudyVersion)' == ''">0.0.0-smoke</UnderstudyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NetEvolve.Understudy" Version="$(UnderstudyVersion)" />
+    <UnderstudySpec Include="orders.yaml" Name="Orders" />
+    <UnderstudySpec Include="payments.json" Name="Payments" Port="8081" />
+  </ItemGroup>
+</Project>

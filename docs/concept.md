@@ -115,6 +115,7 @@ A mock project holds any number of definitions, also in different formats and ve
   <UnderstudySpec Include="payments.json" Name="Payments" Port="8081" />
   ```
 
+- **Within one definition:** literal segments win over parameters. Paths which routing cannot tell apart, such as `/a` and `/a/` or `/files/v-{x}` and `/files/{y}.json`, mock only the first one and report a warning for the others.
 - **Port detection:** by the local port of the connection, not the `Host` header. Otherwise every mapping such as `docker run -p 9000:8081` would fail.
 - **Types:** each definition gets its own namespace such as `Shop.Mocks.Orders`. Schemas with equal names neither collide nor get merged.
 - **Scenarios:** one class may implement several interfaces such as `IOrdersScenario` and `IPaymentsScenario`. Scenario names are unique across the project.

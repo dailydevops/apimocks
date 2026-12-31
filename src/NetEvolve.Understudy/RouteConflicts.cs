@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 /// <param name="Pointer">JSON pointer to the operation.</param>
 internal sealed record ApiRoute(string Method, string Path, string Pointer);
 
-/// <summary>Finds routes of different definitions which answer the same request, as ASP.NET Core matches them.</summary>
+/// <summary>Finds routes which answer the same request, as ASP.NET Core matches them.</summary>
 internal static class RouteConflicts
 {
     private static readonly Regex _parameter = new(@"\{[^{}]*\}", RegexOptions.CultureInvariant);
@@ -26,8 +26,7 @@ internal static class RouteConflicts
 
         foreach (var (definition, port, route) in routes)
         {
-            // Routing ignores a trailing slash.
-            var segments = route.Path.Split(['/'], StringSplitOptions.RemoveEmptyEntries);
+            var segments = Segments(route.Path);
             var key = (port, route.Method, segments.Length);
 
             if (!seen.TryGetValue(key, out var candidates))
@@ -46,6 +45,27 @@ internal static class RouteConflicts
 
             candidates.Add((definition, route, segments));
         }
+    }
+
+    // Routing ignores a trailing slash.
+    public static string[] Segments(string path) => path.Split(['/'], StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// Whether routing cannot choose between two paths of equally many segments: they overlap, and every segment has
+    /// the same precedence, a literal before one mixed with parameters before a single parameter.
+    /// </summary>
+    public static bool Ambiguous(string[] first, string[] second) =>
+        first
+            .Zip(second, static (left, right) => Precedence(left) == Precedence(right) && Overlap(left, right))
+            .All(static x => x);
+
+    private static int Precedence(string segment)
+    {
+        var literals = _parameter.Split(segment);
+
+        return literals.Length == 1 ? 1
+            : literals.Length == 2 && literals[0].Length == 0 && literals[1].Length == 0 ? 3
+            : 2;
     }
 
     private static bool Overlap(string first, string second)
