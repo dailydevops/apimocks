@@ -307,6 +307,36 @@ public class VersionTests
     }
 
     [Test]
+    [Arguments("'uniqueItems': true", "UST0003 #/paths/~1a/get/parameters/0/uniqueItems")]
+    [Arguments("'uniqueItems': false", "")]
+    [Arguments("'multipleOf': 2", "UST0003 #/paths/~1a/get/parameters/0/multipleOf")]
+    [Arguments("'maxItems': 2", "UST0003 #/paths/~1a/get/parameters/0/maxItems")]
+    [Arguments("'minItems': 1", "")]
+    public async Task Swagger_validation_keyword_of_a_parameter_is_read(string keyword, string expected)
+    {
+        var definition = Swagger(
+            $"'/a': {{ 'get': {{ 'parameters': [ {{ 'in': 'header', 'name': 'q', 'type': 'integer', {keyword} }} ], {Ok} }} }}"
+        );
+
+        _ = await Assert.That(Found(definition)).IsEqualTo(expected);
+        _ = await Assert.That(definition.Operations.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Swagger_keywords_of_items_and_response_headers_do_not_break_the_definition()
+    {
+        const string keywords = "'uniqueItems': true, 'maxItems': 2, 'minItems': 1, 'multipleOf': 2";
+        var definition = Swagger(
+            "'/a': { 'get': { 'parameters': [ { 'in': 'query', 'name': 'q', 'type': 'array', 'collectionFormat': 'multi', "
+                + $"'items': {{ 'type': 'integer', {keywords} }} }} ], 'responses': {{ '200': {{ 'description': 'ok', "
+                + $"'headers': {{ 'X-A': {{ 'type': 'integer', {keywords} }} }} }} }} }} }}"
+        );
+
+        _ = await Assert.That(definition.Diagnostics.Select(d => d.Id)).DoesNotContain("UST0001");
+        _ = await Assert.That(definition.Operations.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Swagger_nested_collection_format_is_a_warning()
     {
         var definition = Swagger(
