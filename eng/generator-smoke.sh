@@ -7,7 +7,8 @@ repository="$(cd "$(dirname "$0")/.." && pwd)"
 operations="${1:-1000}"
 work="$(mktemp -d)"
 mock=''
-trap '[[ -z "$mock" ]] || kill "$mock" 2>/dev/null || true; rm -rf "$work"' EXIT
+# Windows cannot remove the folder of a running process, so wait until the mock has exited.
+trap '[[ -z "$mock" ]] || { kill "$mock" 2>/dev/null; wait "$mock" 2>/dev/null; } || true; rm -rf "$work"' EXIT
 mkdir "$work/feed" "$work/consumer" "$work/mock"
 
 # Windows runners use Git Bash; .NET needs native paths.
