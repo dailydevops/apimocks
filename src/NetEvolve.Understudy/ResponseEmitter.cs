@@ -199,14 +199,36 @@ internal sealed partial class ResponseEmitter
         return (required, isJson ? $"{Runtime}MockRequest.CheckJson" : "null");
     }
 
-    /// <summary>
-    /// Elements of the checked parameters. Cookies, objects in the query and other serializations than the default are
-    /// not checked, the latter only for their presence.
-    /// </summary>
+    /// <summary>Elements of the checked parameters.</summary>
     private string Parameters(ApiOperation operation)
     {
         var result = new StringBuilder();
 
+        foreach (var (parameter, kind, isList, allowed) in Described(operation))
+        {
+            if (kind is null || (!parameter.Required && kind == "Text" && allowed == "null"))
+            {
+                continue;
+            }
+
+            _ = result.Append(
+                $" new {Runtime}MockParameter({Runtime}MockParameterLocation.{parameter.In}, "
+                    + $"{Literal(parameter.Name)}, {(parameter.Required ? "true" : "false")}, "
+                    + $"{Runtime}MockValueKind.{kind}, {(isList ? "true" : "false")}, {allowed}),"
+            );
+        }
+
+        return result.ToString();
+    }
+
+    /// <summary>
+    /// How the parameters of an operation are read. Cookies, the headers OpenAPI ignores and objects in the query are
+    /// left out. Another serialization than the default in the query has no kind: it is not checked.
+    /// </summary>
+    private IEnumerable<(ApiParameter Parameter, string? Kind, bool IsList, string Allowed)> Described(
+        ApiOperation operation
+    )
+    {
         foreach (var parameter in operation.Parameters)
         {
             // OpenAPI ignores these header parameters.
@@ -227,13 +249,13 @@ internal sealed partial class ResponseEmitter
 
             var schema = parameter.Schema is null ? new() : Follow(parameter.Schema);
             var isList = schema.Type == ApiType.Array;
+            var inQuery = parameter.In == ApiParameterLocation.Query;
 
-            // Objects and other styles spread over keys which do not have the name of the parameter.
+            // Objects spread over keys which do not have the name of the parameter.
             if (
-                parameter.In == ApiParameterLocation.Query
+                inQuery
                 && (
-                    !parameter.IsDefaultStyle
-                    || schema.Type == ApiType.Object
+                    schema.Type == ApiType.Object
                     || schema.Properties.Count > 0
                     || schema.AdditionalProperties is not null
                 )
@@ -242,33 +264,21 @@ internal sealed partial class ResponseEmitter
                 continue;
             }
 
+            if (inQuery && !parameter.IsDefaultStyle)
+            {
+                yield return (parameter, null, false, "null");
+                continue;
+            }
+
             if (isList)
             {
                 schema = schema.Items is null ? new() : Follow(schema.Items);
             }
 
-            var kind = "Text";
-            var allowed = "null";
-
-            if (parameter.IsDefaultStyle)
-            {
-                kind = Kind(schema);
-                allowed = Allowed(schema);
-            }
-
-            if (!parameter.Required && kind == "Text" && allowed == "null")
-            {
-                continue;
-            }
-
-            _ = result.Append(
-                $" new {Runtime}MockParameter({Runtime}MockParameterLocation.{parameter.In}, "
-                    + $"{Literal(parameter.Name)}, {(parameter.Required ? "true" : "false")}, "
-                    + $"{Runtime}MockValueKind.{kind}, {(isList ? "true" : "false")}, {allowed}),"
-            );
+            yield return parameter.IsDefaultStyle
+                ? (parameter, Kind(schema), isList, Allowed(schema))
+                : (parameter, "Text", isList, "null");
         }
-
-        return result.ToString();
     }
 
     private static string Kind(ApiSchema schema) =>

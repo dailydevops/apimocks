@@ -3,9 +3,11 @@ namespace NetEvolve.Understudy.Runtime.Tests.Unit;
 using System;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 
 public class ScenarioTests
@@ -138,6 +140,45 @@ public class ScenarioTests
     [Arguments(200, " ", "x")]
     public async Task RespondRaw_ResponseWhichCannotBeSent_Throws(int status, string? contentType, string body) =>
         _ = await Assert.That(() => new Builder().RespondRaw(status, contentType, body)).Throws<ArgumentException>();
+
+    [Test]
+    public async Task MockScenarios_Get_ListsNamesInOrder()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        _ = builder.WebHost.UseTestServer();
+        await using var app = builder.Build();
+        _ = app.UseUnderstudy([], Scenarios, null);
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        var body = await client.GetStringAsync(new Uri("/_mock/scenarios", UriKind.Relative));
+
+        _ = await Assert.That(body).IsEqualTo("""{"scenarios":["first","idle","second","y-default","z-default"]}""");
+    }
+
+    [Test]
+    public async Task Delay_AbortedRequest_EndsWithoutWaiting()
+    {
+        var builder = new Builder();
+        _ = builder.Delay(TimeSpan.FromMinutes(10));
+        var scenario = new MockScenario("slow", true, rules => rules["a"] = builder);
+        var context = new DefaultHttpContext();
+        using var aborted = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        context.RequestAborted = aborted.Token;
+        context.Features.Set(new MockScenarioCatalog([scenario], null));
+
+        await MockResponse.WriteAsync(context, "a", 201, null, default).WaitAsync(TimeSpan.FromSeconds(30));
+
+        _ = await Assert.That(context.Response.StatusCode).IsEqualTo(200);
+    }
+
+    [Test]
+    [Arguments(-1d)]
+    [Arguments(5_000_000_000d)]
+    public async Task Delay_OutOfRange_Throws(double milliseconds) =>
+        _ = await Assert
+            .That(() => new Builder().Delay(TimeSpan.FromMilliseconds(milliseconds)))
+            .Throws<ArgumentOutOfRangeException>();
 
     private static async Task<(int Status, string Body, string? Error)> SendAsync(
         MockScenario[] scenarios,
