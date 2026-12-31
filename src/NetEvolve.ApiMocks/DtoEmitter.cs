@@ -497,16 +497,21 @@ internal sealed class DtoEmitter
         {
             var index = Helper(key);
             var element = Helper(item);
+            // Untyped elements share the one document of the array, instead of one document each.
+            var read =
+                item.Type == Element && !item.Nullable
+                    ? $"foreach (var item in {Element}.ParseValue(ref reader).EnumerateArray())\n"
+                        + "                {\n                    list.Add(item);\n                }"
+                    : $"while (reader.Read() && reader.TokenType != {Token}EndArray)\n"
+                        + $"                {{\n                    list.Add(R{element}(ref reader, _Item(path, list.Count)));\n"
+                        + "                }";
             _ = _json.Append(
                 $$"""
                         private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                         {
                             _Expect(ref reader, {{Token}}StartArray, path, "an array");
                             var list = new {{type}}();
-                            while (reader.Read() && reader.TokenType != {{Token}}EndArray)
-                            {
-                                list.Add(R{{element}}(ref reader, _Item(path, list.Count)));
-                            }
+                            {{read}}
 
                             return list;
                         }
@@ -540,18 +545,22 @@ internal sealed class DtoEmitter
         {
             var index = Helper(new Shape(type, string.Empty, string.Empty));
             var element = Helper(item);
+            var read =
+                item.Type == Element && !item.Nullable
+                    ? $"foreach (var member in {Element}.ParseValue(ref reader).EnumerateObject())\n"
+                        + "                {\n                    map[_Name(member, path)] = member.Value;\n                }"
+                    : $"while (reader.Read() && reader.TokenType == {Token}PropertyName)\n"
+                        + "                {\n                    var name = _Text(ref reader, path);\n"
+                        + "                    reader.Read();\n"
+                        + $"                    map[name] = R{element}(ref reader, _Member(path, name));\n"
+                        + "                }";
             _ = _json.Append(
                 $$"""
                         private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                         {
                             _Expect(ref reader, {{Token}}StartObject, path, "an object");
                             var map = new {{type}}(global::System.StringComparer.Ordinal);
-                            while (reader.Read() && reader.TokenType == {{Token}}PropertyName)
-                            {
-                                var name = _Text(ref reader, path);
-                                reader.Read();
-                                map[name] = R{{element}}(ref reader, _Member(path, name));
-                            }
+                            {{read}}
 
                             return map;
                         }
@@ -1088,6 +1097,19 @@ internal sealed class DtoEmitter
                     try
                     {
                         return reader.GetString()!;
+                    }
+                    catch (global::System.InvalidOperationException)
+                    {
+                        throw _Error(path, "valid UTF-8");
+                    }
+                }
+
+                // The name of a property of a parsed document, which may not be valid text.
+                private static string _Name(global::System.Text.Json.JsonProperty property, string? path)
+                {
+                    try
+                    {
+                        return property.Name;
                     }
                     catch (global::System.InvalidOperationException)
                     {
