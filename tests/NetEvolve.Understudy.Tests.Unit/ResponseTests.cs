@@ -128,6 +128,13 @@ public class ResponseTests
     [Arguments("{ 'type': 'string', 'format': 'uuid' }", "'00000000-0000-0000-0000-000000000000'")]
     [Arguments("{ 'type': 'string', 'format': 'email' }", "'user@example.com'")]
     [Arguments("{ 'type': 'string', 'format': 'byte' }", "'c3RyaW5n'")]
+    [Arguments("{ 'type': 'string', 'format': 'time' }", "'00:00:00Z'")]
+    [Arguments("{ 'type': 'string', 'format': 'duration' }", "'PT0S'")]
+    [Arguments("{ 'type': 'string', 'format': 'uri' }", "'https://example.com'")]
+    [Arguments("{ 'type': 'string', 'format': 'uri-reference' }", "'/example'")]
+    [Arguments("{ 'type': 'string', 'format': 'hostname' }", "'example.com'")]
+    [Arguments("{ 'type': 'string', 'format': 'ipv4' }", "'192.0.2.1'")]
+    [Arguments("{ 'type': 'string', 'format': 'ipv6' }", "'2001:db8::1'")]
     [Arguments("{ 'type': 'integer' }", "0")]
     [Arguments("{ 'type': 'integer', 'minimum': 5 }", "5")]
     [Arguments("{ 'type': 'integer', 'minimum': 5, 'exclusiveMinimum': true }", "6")]
@@ -228,6 +235,33 @@ public class ResponseTests
         var (value, _) = await Value(schema);
 
         _ = await Assert.That(value).IsNotEmpty();
+    }
+
+    [Test]
+    [Arguments("{ 'type': 'integer', 'minimum': 5, 'maximum': 4 }")]
+    [Arguments("{ 'type': 'number', 'minimum': 1, 'maximum': 1, 'exclusiveMaximum': true }")]
+    [Arguments("{ 'type': 'string', 'minLength': 5000 }")]
+    [Arguments("{ 'type': 'object', 'example': [] }")]
+    [Arguments("{ 'type': 'array', 'items': {}, 'default': {} }")]
+    [Arguments("{ 'type': 'string', 'default': true }")]
+    [Arguments("{ 'type': 'string', 'example': 1 }")]
+    public async Task Value_which_cannot_follow_the_schema_is_a_warning(string schema)
+    {
+        var (_, diagnostics) = await Value(schema);
+
+        _ = await Assert.That(diagnostics).IsEqualTo("UST0003");
+    }
+
+    [Test]
+    public async Task Recursion_which_needs_items_has_no_value()
+    {
+        const string schemas =
+            "'Tree': { 'type': 'array', 'minItems': 1, 'items': { '$ref': '#/components/schemas/Tree' } }";
+
+        var result = await Value("{ '$ref': '#/components/schemas/Tree' }", schemas);
+
+        _ = await Assert.That(result.Body).IsEqualTo("null");
+        _ = await Assert.That(result.Diagnostics).Contains("UST0003");
     }
 
     [Test]
