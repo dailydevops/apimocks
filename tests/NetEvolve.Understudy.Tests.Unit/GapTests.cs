@@ -39,4 +39,21 @@ public class GapTests
 
         _ = await Assert.That(found).IsEqualTo("UST0003 " + root + keyword);
     }
+
+    [Test]
+    [Arguments("3.0.3")]
+    [Arguments("3.1.0")]
+    public async Task Discriminator_property_which_is_not_required_is_a_warning(string version)
+    {
+        var definition = Load(
+            version,
+            "{ 'oneOf': [ { '$ref': '#/components/schemas/B' } ], 'discriminator': { 'propertyName': 'kind' } },"
+                + " 'B': { 'type': 'object', 'properties': { 'x': { 'type': 'string' } } }"
+        );
+
+        _ = await Assert.That(definition.HasErrors).IsFalse();
+        _ = await Assert
+            .That(string.Join("\n", definition.Diagnostics.Select(d => $"{d.Id} {d.Message}")))
+            .Contains("UST0003 the discriminator property should be required");
+    }
 }

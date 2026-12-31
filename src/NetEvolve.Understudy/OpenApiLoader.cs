@@ -64,6 +64,11 @@ internal static class OpenApiLoader
         var settings = new OpenApiReaderSettings { LoadExternalRefs = false };
         settings.AddYamlReader();
 
+        // The rule ignores the method: GET '/a/{x}' and DELETE '/a/{y}' are distinct requests. Paths which share a
+        // method are found by the response emitter, which mocks the first one and reports a warning.
+        settings.RuleSet = ValidationRuleSet.GetDefaultRuleSet();
+        settings.RuleSet.Remove("PathMustBeUnique");
+
         var raw = TryParseTree(text, isJson);
         var version = Version(raw, out var isSwagger);
         var isModern = !isSwagger && version is not null && !version.StartsWith("3.0", StringComparison.Ordinal);
@@ -122,6 +127,13 @@ internal static class OpenApiLoader
             )
             {
                 tree.Add(new(ApiDiagnostic.Unsupported, pointer, $"'{keyword}' is not supported and ignored"));
+                continue;
+            }
+
+            // Such a union still works: responses always name the variant, requests without the property are rejected.
+            if (error.Message.Contains("in the discriminator"))
+            {
+                tree.Add(new(ApiDiagnostic.Unsupported, pointer, "the discriminator property should be required"));
                 continue;
             }
 
