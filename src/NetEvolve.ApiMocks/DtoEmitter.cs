@@ -27,6 +27,7 @@ internal sealed class DtoEmitter
     private readonly Dictionary<string, string> _componentNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Shape> _componentShapes = new(StringComparer.Ordinal);
     private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
+    private int _known;
     private readonly HashSet<string> _types = new(StringComparer.Ordinal) { "Definition", "Json" };
     private readonly Dictionary<string, int> _helpers = new(StringComparer.Ordinal);
     private readonly Queue<(string Type, ApiSchema Schema, string Pointer)> _classes = new();
@@ -654,6 +655,28 @@ internal sealed class DtoEmitter
     }
 
     /// <summary>String and integer enums, <see langword="null"/> if the values fit no C# enum.</summary>
+    /// <summary>
+    /// Emits a method which returns the known texts from the code, so that reading them allocates nothing. Escaped
+    /// and unknown ones are decoded.
+    /// </summary>
+    private string Known(IEnumerable<string> texts)
+    {
+        var method = "_Known" + (_known++).ToString(CultureInfo.InvariantCulture);
+        var cases = string.Concat(
+            texts
+                .Select(Literal)
+                .Select(x => $"            if (reader.ValueTextEquals({x}u8))\n                return {x};\n")
+        );
+        _ = _json.Append(
+            $"    private static string {method}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)\n"
+                + "    {\n        if (!reader.ValueIsEscaped)\n        {\n"
+                + cases
+                + "        }\n\n        return _Text(ref reader, path);\n    }\n\n"
+        );
+
+        return method + "(ref reader, path)";
+    }
+
     private void ReportEnum(string pointer) =>
         _diagnostics.Add(
             new(ApiDiagnostic.Unsupported, pointer + "/enum", "only string and integer enums are enforced")
@@ -733,7 +756,7 @@ internal sealed class DtoEmitter
         var index = Helper(new Shape(full, string.Empty, string.Empty));
         var expected = Literal("one of " + string.Join(", ", values.Select(Literal)));
         var (token, get, method) = isText
-            ? ("String", "_Text(ref reader, path)", "WriteStringValue")
+            ? ("String", Known(values.Distinct(StringComparer.Ordinal)), "WriteStringValue")
             : ("Number", "_Int64(ref reader, path)", "WriteNumberValue");
 
         _ = _json.Append(
@@ -874,6 +897,9 @@ internal sealed class DtoEmitter
         }
 
         _ = _dtos.Append($"    public sealed partial class {type}\n    {{\n{declarations}    }}\n\n");
+        var propertyName =
+            properties.Count == 0 ? "_Text(ref reader, path)" : Known(properties.Select(property => property.Name));
+
         _ = _json.Append(
             $$"""
                     private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
@@ -881,7 +907,7 @@ internal sealed class DtoEmitter
                         _Expect(ref reader, {{Token}}StartObject, path, "an object");
             {{locals}}            while (reader.Read() && reader.TokenType == {{Token}}PropertyName)
                         {
-                            var name = _Text(ref reader, path);
+                            var name = {{propertyName}};
                             var member = _Member(path, name);
                             reader.Read();
                             switch (name)
@@ -1016,7 +1042,7 @@ internal sealed class DtoEmitter
                 string? value = null;
                 while (reader.Read() && reader.TokenType == global::System.Text.Json.JsonTokenType.PropertyName)
                 {
-                    var found = _Text(ref reader, path) == property;
+                    var found = reader.ValueIsEscaped ? _Text(ref reader, path) == property : reader.ValueTextEquals(property);
                     reader.Read();
                     if (found)
                     {
