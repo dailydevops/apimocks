@@ -135,14 +135,16 @@ dotnet build -t:UpdateUnderstudySpecs                    # load all URLs
 dotnet build -t:UpdateUnderstudySpecs -p:Spec=Payments   # only one
 ```
 
-- **Copy:** stored as `specs/<Name>.json` or `.yaml` and checked in. `specs/understudy.lock.json` records URL and SHA-256.
-- **Build:** uses only the copy and never accesses the network. A missing copy or changed URL fails the build and names the command. A manually edited copy produces a warning.
-- **Loading:** HTTPS only, `http` only for `localhost`. If the response is not a valid OpenAPI definition, the old copy is kept.
-- **Build time:** the checksum is only recomputed if copy, lock file or project file changed (MSBuild `Inputs`/`Outputs`). Without changes MSBuild skips compilation, so the generator does not run. In the IDE the incremental generator regenerates only changed definitions. A command-line recompile may parse the specs again, spike 1 measures that with a large spec.
+- **Items:** an `Include` with a scheme is a URL. It needs a unique `Name` of letters, digits and `_`, which becomes the file name. `;` separates items and `%XX` is unescaped by MSBuild, write `%253B` or `%2520` to send `%3B` or `%20`.
+- **Copy:** stored as `specs/<Name>.json` or `.yaml` and checked in. `specs/understudy.lock.json` records URL, SHA-256 of the copy (independent of line endings) and SHA-256 of the whole URL.
+- **Build:** uses only the copy and never accesses the network. A missing copy or changed URL fails the build (`UST1005`) and names the command. A manually edited copy produces a warning (`UST1006`).
+- **Loading:** HTTPS only, `http` only for loopback addresses. Every redirect (at most 5) is checked against the same rule, and `https` never redirects to `http`. Each definition is limited to 50 MiB and 100 seconds. If the response is a definition the generator cannot use, the old copy is kept. The copy is replaced atomically.
+- **Build time:** checksums are only recomputed if a copy, the lock file, the project file or the URLs changed (MSBuild `Inputs`/`Outputs`). Without changes MSBuild skips compilation, so the generator does not run. In the IDE the incremental generator regenerates only changed definitions. A command-line recompile may parse the specs again, spike 1 measures that with a large spec.
 - **Update:** the lock file also stores the `ETag` if the server sends one. With an equal checksum the copy stays untouched.
 - **Credentials:** URLs with user name and password are rejected. Protected specs are downloaded manually in v1 and included as a file.
+- **Query strings:** sent to the server, but never logged by Understudy. The lock file stores the URL without query and fragment, a change is noticed by the hash. The URL in the project file and MSBuild logs of high verbosity still contain them, so do not put a secret there: keep it in a property which is set from the environment, or include a downloaded file. Secrets in the path are not detected.
 - **External `$ref`:** not followed while loading, a diagnostic says so.
-- Whether MSBuild passes a URL in `Include` unchanged on all platforms is open **[to check]**. Fallback: a `Url="..."` attribute.
+- **Implementation:** an MSBuild task shipped as source in the package and compiled by MSBuild on first use (`RoslynCodeTaskFactory`), with the loader of the generator, so that an update accepts what the build accepts. Nothing is downloaded besides the definitions.
 
 Local files use relative or absolute paths. Absolute paths only work on one machine and produce a warning.
 

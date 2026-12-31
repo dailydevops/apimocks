@@ -31,7 +31,9 @@
     </ItemGroup>
   </Target>
   <ItemGroup>
-    <None Include="MSBuild\NetEvolve.Understudy.targets" Pack="true" PackagePath="build" />
+    <!-- UnderstudySpecs.cs is an MSBuild task, MSBuild compiles it on first use. It is not part of the generator. -->
+    <Compile Remove="MSBuild\**" />
+    <None Include="MSBuild\NetEvolve.Understudy.targets;MSBuild\UnderstudySpecs.cs" Pack="true" PackagePath="build" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="NetEvolve.Understudy.Tests.Unit" />
