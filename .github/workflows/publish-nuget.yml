@@ -1,0 +1,48 @@
+name: NuGet Package
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+
+concurrency:
+  # Runs that skip all jobs get their own group, so they cannot cancel a release. Keep in sync with the job conditions.
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' && 'publish-nuget' || format('publish-nuget-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  nuget:
+    name: Publish
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.actor != 'dependabot[bot]' && github.actor != 'renovate[bot]' }}
+    runs-on: ubuntu-latest
+    environment: NuGet
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - id: publish
+        uses: dailydevops/pipelines/.github/actions/nuget-publish@47e7e0c66335b53c3191772153fc5a55a15838c6 # 2.13.0
+        with:
+          nuget-user: ${{ secrets.NUGET_USER }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          artifact-pattern: release-packages-*
+
+  release:
+    name: Create Release
+    needs: [nuget]
+    uses: dailydevops/pipelines/.github/workflows/step-dotnet-draft-release.yml@47e7e0c66335b53c3191772153fc5a55a15838c6 # 2.13.0
+    with:
+      solution-version: ${{ needs.nuget.outputs.version }}
+      commitish: ${{ github.event.workflow_run.head_sha }}
+    secrets:
+      FETCH_TOKEN: ${{ secrets.FETCH_TOKEN }}
