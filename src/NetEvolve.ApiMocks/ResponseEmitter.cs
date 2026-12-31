@@ -72,6 +72,7 @@ internal sealed partial class ResponseEmitter
         var builders = new List<(int Index, string Name)>();
         var operations = new StringBuilder();
         var members = new StringBuilder();
+        var bodies = new Dictionary<string, string>(StringComparer.Ordinal);
         var mocked = new List<ApiRoute>();
         var routes = new Dictionary<(string Method, int Length), List<(string Path, string[] Segments)>>();
 
@@ -121,6 +122,22 @@ internal sealed partial class ResponseEmitter
 
             var number = index.ToString(CultureInfo.InvariantCulture);
             var (status, contentType, body) = Response(operation, pointer);
+            var bodyField = string.Empty;
+
+            if (contentType is not null)
+            {
+                // The round trip replaces lone surrogates, which a UTF-8 literal cannot hold.
+                var text = Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(body));
+
+                // Identical bodies share one field, nothing writes into it.
+                if (!bodies.TryGetValue(text, out bodyField))
+                {
+                    bodies.Add(text, bodyField = "Body" + number);
+                    _ = members.Append(
+                        $"\n        private static readonly byte[] {bodyField} = {Literal(text)}u8.ToArray();\n"
+                    );
+                }
+            }
             mocked.Add(new(operation.Method, route, pointer));
 
             // Inline: static fields declared later are not set yet.
@@ -141,18 +158,9 @@ internal sealed partial class ResponseEmitter
                     + $"            {Runtime}MockResponse.HandleAsync(\n"
                     + $"                context, Parameters{number}, {bodyRequired}, {readJson},\n"
                     + $"                {Literal(Key(name, names[index]))}, {status}, "
-                    + (contentType is null ? "null, default" : $"{Literal(contentType)}, Body{number}")
+                    + (contentType is null ? "null, default" : $"{Literal(contentType)}, {bodyField}")
                     + ");\n"
             );
-
-            if (contentType is not null)
-            {
-                // The round trip replaces lone surrogates, which a UTF-8 literal cannot hold.
-                var text = Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(body));
-                _ = members.Append(
-                    $"\n        private static readonly byte[] Body{number} = {Literal(text)}u8.ToArray();\n"
-                );
-            }
         }
 
         var source =
