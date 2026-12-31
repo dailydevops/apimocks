@@ -512,7 +512,6 @@ internal sealed partial class ResponseEmitter
     {
         if (content.Example is { } example)
         {
-            Check(content.Schema, example, pointer);
             return example;
         }
 
@@ -564,7 +563,6 @@ internal sealed partial class ResponseEmitter
             {
                 if ((schema.Example ?? schema.Default) is { } written)
                 {
-                    Check(schema, written, pointer);
                     return Spend(written);
                 }
 
@@ -605,7 +603,7 @@ internal sealed partial class ResponseEmitter
                 continue;
             }
 
-            // An example of another kind is sent as written, Check has reported it.
+            // An example of another kind is sent as written, ExampleValidator has reported it.
             if (JsonNode.Parse(text) is not JsonObject members)
             {
                 return text;
@@ -832,32 +830,6 @@ internal sealed partial class ResponseEmitter
         }
 
         return schema;
-    }
-
-    /// <summary>Compares only the kind of the value with the type, the full check belongs to the diagnostics.</summary>
-    private void Check(ApiSchema? schema, string json, string pointer)
-    {
-        if (schema is null)
-        {
-            return;
-        }
-
-        var nullable = schema.Nullable;
-        schema = Follow(schema);
-        var matches = json[0] switch
-        {
-            'n' => nullable || schema.Nullable || schema.Type == ApiType.Any,
-            '{' => schema.Type is ApiType.Object or ApiType.Any,
-            '[' => schema.Type is ApiType.Array or ApiType.Any,
-            '"' => schema.Type is ApiType.String or ApiType.Any,
-            't' or 'f' => schema.Type is ApiType.Boolean or ApiType.Any,
-            _ => schema.Type is ApiType.Integer or ApiType.Number or ApiType.Any,
-        };
-
-        if (!matches)
-        {
-            Unsupported(pointer, "the example or default has another type than the schema, it is sent as written");
-        }
     }
 
     private void Unsupported(string pointer, string message) =>

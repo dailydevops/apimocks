@@ -276,15 +276,23 @@ public class ResponseTests
     [Arguments("{ 'type': 'integer', 'minimum': 5, 'maximum': 4 }")]
     [Arguments("{ 'type': 'number', 'minimum': 1, 'maximum': 1, 'exclusiveMaximum': true }")]
     [Arguments("{ 'type': 'string', 'minLength': 5000 }")]
-    [Arguments("{ 'type': 'object', 'example': [] }")]
-    [Arguments("{ 'type': 'array', 'items': {}, 'default': {} }")]
-    [Arguments("{ 'type': 'string', 'default': true }")]
-    [Arguments("{ 'type': 'string', 'example': 1 }")]
     public async Task Value_which_cannot_follow_the_schema_is_a_warning(string schema)
     {
         var (_, diagnostics) = await Value(schema);
 
         _ = await Assert.That(diagnostics).IsEqualTo("UST0003");
+    }
+
+    [Test]
+    [Arguments("{ 'type': 'object', 'example': [] }")]
+    [Arguments("{ 'type': 'array', 'items': {}, 'default': {} }")]
+    [Arguments("{ 'type': 'string', 'default': true }")]
+    [Arguments("{ 'type': 'string', 'example': 1 }")]
+    public async Task Written_value_of_another_type_is_a_warning(string schema)
+    {
+        var (_, diagnostics) = await Value(schema);
+
+        _ = await Assert.That(diagnostics).IsEqualTo("UST0013");
     }
 
     [Test]
@@ -314,7 +322,7 @@ public class ResponseTests
     {
         var result = await Value("{ 'type': 'integer', 'example': 'x' }");
 
-        _ = await Assert.That(result).IsEqualTo((Specs.Json("'x'"), "UST0003"));
+        _ = await Assert.That(result).IsEqualTo((Specs.Json("'x'"), "UST0013"));
     }
 
     [Test]

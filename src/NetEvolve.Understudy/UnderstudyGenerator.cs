@@ -132,6 +132,15 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    private static readonly DiagnosticDescriptor _contradictingExample = new(
+        "UST0013",
+        "Example contradicts its schema",
+        Format,
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true
+    );
+
     private static readonly Dictionary<string, DiagnosticDescriptor> _descriptors = new[]
     {
         _invalid,
@@ -140,6 +149,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         _security,
         _unsupportedVersion,
         _reservedPath,
+        _contradictingExample,
     }.ToDictionary(static descriptor => descriptor.Id, StringComparer.Ordinal);
 
     private const int DefaultPort = 8080;
@@ -147,6 +157,16 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        // What a definition may reference: nothing but the files of the project.
+        var files = context
+            .AdditionalTextsProvider.Where(static file => IsReadable(file.Path))
+            .Select(
+                static (file, token) =>
+                    (Path: ReferenceBundler.Normalize(file.Path), Text: file.GetText(token)?.ToString() ?? string.Empty)
+            )
+            .Collect()
+            .Select(static (all, _) => new EquatableArray<(string Path, string Text)>(all));
+
         var definitions = context
             .AdditionalTextsProvider.Combine(context.AnalyzerConfigOptionsProvider)
             .Select(
@@ -163,13 +183,26 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
                 }
             )
             .Where(static item => item.IsSpec)
+            .Combine(files)
             .Select(
-                static (item, token) =>
+                static (pair, token) =>
                 {
+                    var (item, others) = pair;
                     var fileName = System.IO.Path.GetFileName(item.File.Path);
+                    var texts = new Dictionary<string, string>(StringComparer.Ordinal);
+
+                    foreach (var (path, content) in others)
+                    {
+                        texts[path] = content;
+                    }
 
                     return (
-                        Definition: OpenApiLoader.Load(fileName, item.File.GetText(token)?.ToString() ?? string.Empty),
+                        Definition: OpenApiLoader.Load(
+                            fileName,
+                            item.File.GetText(token)?.ToString() ?? string.Empty,
+                            item.File.Path,
+                            texts
+                        ),
                         Name: item.Name.Length > 0 ? item.Name : System.IO.Path.GetFileNameWithoutExtension(fileName),
                         item.Port
                     );
@@ -202,6 +235,9 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
                 )
         );
     }
+
+    private static bool IsReadable(string path) =>
+        System.IO.Path.GetExtension(path).ToUpperInvariant() is ".JSON" or ".YAML" or ".YML";
 
     private static string Metadata(AnalyzerConfigOptions options, string name) =>
         options.TryGetValue("build_metadata.AdditionalFiles." + name, out var value) ? value : string.Empty;

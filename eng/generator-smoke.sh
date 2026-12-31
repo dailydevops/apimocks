@@ -40,7 +40,8 @@ cat > consumer.csproj <<'XML'
     <IsAotCompatible>true</IsAotCompatible><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
-    <UnderstudySpec Include="small.yaml;large.yaml" />
+    <UnderstudySpec Include="small.yaml;large.yaml;refs.yaml" />
+    <AdditionalFiles Include="shared/responses.yaml" />
     <!-- Not a definition: without UnderstudySpec metadata the generator has to ignore it. -->
     <AdditionalFiles Include="settings.json" />
   </ItemGroup>
@@ -48,6 +49,16 @@ cat > consumer.csproj <<'XML'
 XML
 echo 'foreach (var (name, count) in UnderstudyDefinitions.All) Console.WriteLine($"{name}={count}");' > Program.cs
 echo '{}' > settings.json
+# A definition may only reference files which are AdditionalFiles.
+mkdir shared
+echo 'Ok: { description: ok }' > shared/responses.yaml
+cat > refs.yaml <<'YAML'
+openapi: 3.0.3
+info: { title: Refs, version: '1' }
+paths:
+  /refs:
+    get: { responses: { '200': { $ref: 'shared/responses.yaml#/Ok' } } }
+YAML
 cat > small.yaml <<'YAML'
 openapi: 3.0.3
 info: { title: Small, version: '1' }
@@ -72,6 +83,7 @@ echo "large.yaml: $(wc -c < large.yaml) bytes, $operations operations"
 output="$(dotnet bin/Release/net11.0/consumer.dll | tr -d '\r')"
 echo "$output"
 grep -qx 'small.yaml=2' <<< "$output"
+grep -qx 'refs.yaml=1' <<< "$output"
 grep -qx "large.yaml=$operations" <<< "$output"
 
 echo "== MockHosting"

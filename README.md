@@ -7,6 +7,10 @@ The mock lives in its own project, can be referenced from tests and ships as a v
 > [!IMPORTANT]
 > Work in progress. No package has been published yet. See [docs/concept.md](docs/concept.md) and the [milestones](https://github.com/dailydevops/understudy/milestones).
 
+## Documentation
+
+- [Diagnostics](docs/diagnostics.md)
+
 ## Requirements
 
 .NET 11 SDK.
