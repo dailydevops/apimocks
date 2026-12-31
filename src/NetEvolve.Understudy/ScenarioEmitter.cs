@@ -6,7 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-/// <summary>Generates <c>I{Name}Scenario</c> and <c>{Name}ScenarioBuilder</c> of one definition.</summary>
+/// <summary>Generates <c>I{Name}Behavior</c>, <c>I{Name}Scenario</c> and <c>{Name}ScenarioBuilder</c> of one definition.</summary>
 internal sealed partial class ResponseEmitter
 {
     private const string Context = "global::Microsoft.AspNetCore.Http.HttpContext";
@@ -68,11 +68,16 @@ internal sealed partial class ResponseEmitter
             + $"        static global::System.Collections.Generic.IReadOnlyList<{Runtime}MockOperation> "
             + $"{Runtime}IUnderstudyMock.Operations =>\n            Definition.Operations;\n\n"
             + $"        static global::System.Collections.Generic.IEnumerable<{Runtime}MockScenario> "
-            + $"{Runtime}IUnderstudyMock.CreateScenarios() =>\n            global::UnderstudyScenarios.Create();\n"
+            + $"{Runtime}IUnderstudyMock.CreateScenarios() =>\n            global::UnderstudyScenarios.Create();\n\n"
+            + $"        static global::System.Collections.Generic.IEnumerable<{Runtime}MockBehaviorRegistration> "
+            + $"{Runtime}IUnderstudyMock.CreateBehaviors() =>\n            global::UnderstudyBehaviors.Create();\n\n"
+            + $"        static global::System.Collections.Generic.IReadOnlyList<{Runtime}MockOperation> "
+            + $"{Runtime}IUnderstudyMock.ProjectOperations =>\n            global::UnderstudyBehaviors.Operations();\n"
             + "    }\n\n";
 
         return $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
             + mock
+            + $"    public interface I{name}Behavior : {Runtime}IMockBehavior\n    {{\n    }}\n\n"
             + $"    public interface I{name}Scenario\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
             + $"    public sealed class {builder}\n    {{\n        internal {builder}()\n        {{\n        }}\n\n"
             + members

@@ -10,4 +10,10 @@ public interface IUnderstudyMock
 
     /// <summary>All scenarios of the mock project.</summary>
     static abstract IEnumerable<MockScenario> CreateScenarios();
+
+    /// <summary>All behaviors of the mock project.</summary>
+    static virtual IEnumerable<MockBehaviorRegistration> CreateBehaviors() => [];
+
+    /// <summary>All operations of all definitions of the project.</summary>
+    static virtual IReadOnlyList<MockOperation> ProjectOperations => [];
 }

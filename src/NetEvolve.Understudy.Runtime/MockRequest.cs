@@ -18,6 +18,8 @@ public static class MockRequest
     private const int MaxBodySize = 1024 * 1024;
     private const int MaxReasonLength = 500;
 
+    internal const string InvalidRequest = "invalid-request";
+
     /// <summary>
     /// Checks the parameters and the body. A rejected request is answered with 400, or 413 above 1 MiB, the header
     /// <c>X-Mock-Error</c> and the reason.
@@ -61,7 +63,7 @@ public static class MockRequest
             return true;
         }
 
-        await RejectAsync(context, StatusCodes.Status400BadRequest, "invalid-request", reason).ConfigureAwait(false);
+        await RejectAsync(context, StatusCodes.Status400BadRequest, InvalidRequest, reason).ConfigureAwait(false);
         return false;
     }
 
@@ -246,12 +248,7 @@ public static class MockRequest
         foreach (var parameter in parameters)
         {
             var values = Raw(context, parameter.Location, parameter.Name);
-            var location = parameter.Location switch
-            {
-                MockParameterLocation.Path => "path",
-                MockParameterLocation.Query => "query",
-                _ => "header",
-            };
+            var location = NameOf(parameter.Location);
 
             if (values.Count == 0)
             {
@@ -275,6 +272,14 @@ public static class MockRequest
 
         return null;
     }
+
+    internal static string NameOf(MockParameterLocation location) =>
+        location switch
+        {
+            MockParameterLocation.Path => "path",
+            MockParameterLocation.Query => "query",
+            _ => "header",
+        };
 
     /// <summary>What <paramref name="value"/> should have been, <see langword="null"/> if it is valid.</summary>
     private static string? Expected(MockParameter parameter, string value)
@@ -325,6 +330,14 @@ public static class MockRequest
 
     private static Task RejectAsync(HttpContext context, int status, string error, string reason)
     {
+        context.Response.Headers[MockApplicationBuilderExtensions.ErrorHeader] = error;
+
+        return MockResponse.WriteAsync(context, status, "application/json", ErrorBody(reason));
+    }
+
+    /// <summary>The body <c>{"error":"reason"}</c>.</summary>
+    internal static ReadOnlyMemory<byte> ErrorBody(string reason)
+    {
         // Reasons can contain names the client chose: bounded here, encoded by the writer.
         if (reason.Length > MaxReasonLength)
         {
@@ -341,9 +354,7 @@ public static class MockRequest
             writer.WriteEndObject();
         }
 
-        context.Response.Headers[MockApplicationBuilderExtensions.ErrorHeader] = error;
-
-        return MockResponse.WriteAsync(context, status, "application/json", body.WrittenMemory);
+        return body.WrittenMemory;
     }
 
     private sealed record RequestBody(ReadOnlyMemory<byte> Bytes);

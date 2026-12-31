@@ -1,5 +1,6 @@
 namespace NetEvolve.Understudy.Runtime;
 
+using System.Collections.Generic;
 using Microsoft.AspNetCore.Http;
 
 /// <summary>One operation of a mocked API.</summary>
@@ -7,4 +8,18 @@ using Microsoft.AspNetCore.Http;
 /// <param name="Method">HTTP method.</param>
 /// <param name="Path">ASP.NET Core route pattern including the base path, starting with <c>/</c>.</param>
 /// <param name="Handler">Writes the response.</param>
-public readonly record struct MockOperation(int Port, string Method, string Path, RequestDelegate Handler);
+public readonly record struct MockOperation(int Port, string Method, string Path, RequestDelegate Handler)
+{
+    /// <summary>
+    /// <c>Definition.Operation</c>, the key of scenarios and behaviors, <see langword="null"/> if behaviors do not
+    /// concern the operation.
+    /// </summary>
+    public string? Name { get; init; }
+
+    /// <summary>Path, query and header parameters behaviors can concern.</summary>
+    public IReadOnlyList<MockParameter> Parameters
+    {
+        get => field ?? [];
+        init;
+    }
+}

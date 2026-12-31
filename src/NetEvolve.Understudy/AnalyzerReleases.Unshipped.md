@@ -17,3 +17,4 @@ UST0010 | Understudy | Error | Route conflict
 UST0011 | Understudy | Error | Invalid scenario
 UST0012 | Understudy | Error | Duplicate scenario name
 UST0013 | Understudy | Warning | Example contradicts its schema
+UST0014 | Understudy | Error | Invalid behavior

@@ -141,6 +141,15 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    private static readonly DiagnosticDescriptor _invalidBehavior = new(
+        "UST0014",
+        "Invalid behavior",
+        "'{0}': {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     private static readonly Dictionary<string, DiagnosticDescriptor> _descriptors = new[]
     {
         _invalid,
@@ -223,15 +232,22 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             static (match, _) => ScenarioClass.Read(match)
         );
 
+        var behaviors = context.SyntaxProvider.ForAttributeWithMetadataName(
+            BehaviorClass.Attribute,
+            static (_, _) => true,
+            static (match, _) => BehaviorClass.Read(match)
+        );
+
         context.RegisterSourceOutput(
-            definitions.Collect().Combine(project).Combine(scenarios.Collect()),
+            definitions.Collect().Combine(project).Combine(scenarios.Collect()).Combine(behaviors.Collect()),
             static (output, input) =>
                 Emit(
                     output,
-                    input.Left.Left,
+                    input.Left.Left.Left,
+                    input.Left.Right,
                     input.Right,
-                    input.Left.Right.Hosting,
-                    Sanitize(input.Left.Right.RootNamespace)
+                    input.Left.Left.Right.Hosting,
+                    Sanitize(input.Left.Left.Right.RootNamespace)
                 )
         );
     }
@@ -249,13 +265,13 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         SourceProductionContext output,
         ImmutableArray<(ApiDefinition Definition, string Name, string Port)> definitions,
         ImmutableArray<ScenarioClass> scenarios,
+        ImmutableArray<BehaviorClass> behaviors,
         string hosting,
         string rootNamespace
     )
     {
         var counts = new StringBuilder();
         var namespaces = new StringBuilder();
-        var types = new List<string>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ports = new SortedSet<int>();
         var mocked = new List<(ApiDefinition Definition, string Name, int Port)>();
@@ -297,7 +313,6 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             }
 
             var space = rootNamespace.Length == 0 ? name : rootNamespace + "." + name;
-            types.Add("global::" + space + ".Definition");
             _ = ports.Add(port);
             var dtos = DtoEmitter.Emit(definition, space, name);
             Forward(definition, dtos.Diagnostics);
@@ -372,14 +387,29 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             }
         }
 
+        var applied = new List<BehaviorClass>();
+
+        foreach (var behavior in behaviors.OrderBy(static behavior => behavior.Type, StringComparer.Ordinal))
+        {
+            if (behavior.Problem is { } problem)
+            {
+                Report(_invalidBehavior, behavior.Type, problem);
+            }
+            else
+            {
+                applied.Add(behavior);
+            }
+        }
+
         if (definitions.Length > 0 || hosting is "Standalone" or "Container")
         {
             Add("UnderstudyScenarios.g.cs", ScenarioClass.Registration(valid, spaces));
+            Add("UnderstudyBehaviors.g.cs", BehaviorClass.Registration(applied, spaces));
         }
 
         if (hosting is "Standalone" or "Container")
         {
-            Add("UnderstudyEntryPoint.g.cs", EntryPoint(hosting == "Container", types, ports));
+            Add("UnderstudyEntryPoint.g.cs", EntryPoint(hosting == "Container", ports));
         }
 
         void Forward(ApiDefinition definition, IEnumerable<ApiDiagnostic> diagnostics)
@@ -401,7 +431,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
     /// Only a container has to be reachable from other hosts, everything else stays on the loopback. This is decided
     /// at start, because a project with <c>MockHosting=Container</c> also runs on developer machines.
     /// </summary>
-    private static string EntryPoint(bool container, List<string> types, SortedSet<int> ports)
+    private static string EntryPoint(bool container, SortedSet<int> ports)
     {
         var (prefix, host) = container ? ("$", "{host}") : (string.Empty, "localhost");
         _ = ports.Remove(DefaultPort);
@@ -410,9 +440,6 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             new[] { DefaultPort }
                 .Concat(ports)
                 .Select(port => FormattableString.Invariant($"{prefix}\"http://{host}:{port}\""))
-        );
-        var operations = string.Concat(
-            types.Select(static type => "        operations.AddRange(" + type + ".Operations);\n")
         );
 
         return "internal static class UnderstudyEntryPoint\n{\n"
@@ -423,11 +450,10 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             + "            builder.WebHost, "
             + urls
             + ");\n        var app = builder.Build();\n"
-            + "        var operations = new global::System.Collections.Generic.List<"
-            + "global::NetEvolve.Understudy.Runtime.MockOperation>();\n"
-            + operations
+            + "        var operations = UnderstudyBehaviors.Operations();\n"
             + "        global::NetEvolve.Understudy.Runtime.MockApplicationBuilderExtensions.UseUnderstudy("
-            + "app, operations, UnderstudyScenarios.Create(), app.Configuration[\"Mock:Scenario\"]);\n"
+            + "app, operations, UnderstudyScenarios.Create(), app.Configuration[\"Mock:Scenario\"], "
+            + "UnderstudyBehaviors.Create(), operations);\n"
             + "        app.Run();\n    }\n}\n";
     }
 
