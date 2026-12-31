@@ -382,7 +382,9 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
         // The loader is internal to the generator, which ships in this package. Reading with another parser would
         // accept or reject other definitions than the build does.
         _loader ??= LoadGenerator().GetType("NetEvolve.Understudy.OpenApiLoader", throwOnError: true)!;
-        var definition = _loader.GetMethod("Load")!.Invoke(null, new object[] { "definition" + extension, text })!;
+        var definition = _loader
+            .GetMethod("Load", new[] { typeof(string), typeof(string) })!
+            .Invoke(null, new object[] { "definition" + extension, text })!;
         var type = definition.GetType();
 
         if (!(bool)type.GetProperty("HasErrors")!.GetValue(definition)!)

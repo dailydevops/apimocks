@@ -1,0 +1,119 @@
+# Diagnostics
+
+Nothing of a definition is silently ignored: every gap has an ID. `UST0xxx` comes from the source generator and can be
+suppressed or raised like any compiler diagnostic, for example with `NoWarn` or `WarningsAsErrors`. `UST1xxx` comes
+from the MSBuild targets of the package.
+
+Messages of the generator name the definition and, where possible, the place in it as JSON pointer. After a reference
+to another file was copied into the definition, the pointer names the place of the copy.
+
+## UST0001
+
+Error. The definition is not a valid OpenAPI document, a reference inside it cannot be resolved, or the copies of
+referenced parts exceed their limit. Nothing is generated for the definition.
+
+## UST0002
+
+Error. A `$ref` to something outside of the definition cannot be read: it is a URL, or the file is not an
+`AdditionalFiles` item, is broken or does not contain the value. See [external references](#external-references).
+
+## UST0003
+
+Warning. A part of the definition is not supported and ignored, such as `if`/`then`, `$dynamicRef`,
+`patternProperties`, XML, callbacks or webhooks. The message says what happens instead.
+
+## UST0004
+
+Information. The definition declares `security`. The mock does not check any login and must not be reachable from a
+public network.
+
+## UST0005
+
+Error. The OpenAPI version is not Swagger 2.0, OpenAPI 3.0, 3.1 or 3.2.
+
+## UST0006
+
+Error. The name of a definition is not a C# identifier. Set `Name` on the `UnderstudySpec` item.
+
+## UST0007
+
+Error. Two definitions have the same name.
+
+## UST0008
+
+Error. `Port` of a `UnderstudySpec` item is not a port between 1 and 65535.
+
+## UST0009
+
+Error. A path is below `/_mock`, which the mock reserves.
+
+## UST0010
+
+Error. Two definitions answer the same requests on one port. Set another `Port` on one `UnderstudySpec` item.
+
+## UST0011
+
+Error. A class marked with `[MockScenario]` cannot be used as scenario.
+
+## UST0012
+
+Error. Two scenarios have the same name.
+
+## UST0013
+
+Warning. An `example`, `examples` entry or `default` contradicts its schema. It is still sent as written. `format` is
+not checked.
+
+## UST1001
+
+Error. `MockHosting` is not `InProcess`, `Standalone` or `Container`.
+
+## UST1002
+
+Error. `MockHosting` `Container` requires further properties in the project file.
+
+## UST1003
+
+Error. `MockHosting` `Standalone` and `Container` require `OutputType` `Exe`.
+
+## UST1004
+
+Warning. A `UnderstudySpec` is an absolute path, which only works on one machine.
+
+## UST1005
+
+Error. The checked-in copy of a definition given as URL is missing or the URL changed. Run
+`dotnet build -t:UpdateUnderstudySpecs`.
+
+## UST1006
+
+Warning. The checked-in copy was edited after it was loaded.
+
+## UST1007
+
+Error. A `UnderstudySpec` with a URL is not acceptable: its `Name`, its scheme or credentials in it.
+
+## UST1008
+
+Error. A definition could not be loaded from its URL. An existing copy is kept.
+
+## UST1009
+
+Error. `specs/understudy.lock.json` cannot be read.
+
+## External references
+
+A `$ref` may point to another file of the project, which has to be an `AdditionalFiles` item. The path is relative to
+the file which contains the reference.
+
+```xml
+<ItemGroup>
+  <UnderstudySpec Include="orders.yaml" />
+  <AdditionalFiles Include="common.yaml" />
+</ItemGroup>
+```
+
+Neither the file system nor the network is accessed, URLs are never loaded. Referenced schemas become schemas of the
+definition, named after the last part of the reference or the file. A definition given as URL cannot reference other
+files. The Web SDK publishes `.json` files as content: remove a referenced one with
+`<Content Remove="common.json" />`.

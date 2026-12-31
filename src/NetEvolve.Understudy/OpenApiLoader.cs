@@ -18,14 +18,21 @@ using SharpYaml.Serialization;
 /// </remarks>
 internal static class OpenApiLoader
 {
-    public static ApiDefinition Load(string name, string text)
+    public static ApiDefinition Load(string name, string text) => Load(name, text, name, _noFiles);
+
+    /// <summary>With the other files the definition may reference.</summary>
+    /// <param name="name">File name of the definition.</param>
+    /// <param name="text">Content of the definition.</param>
+    /// <param name="path">Full path of the definition, relative references start there.</param>
+    /// <param name="files">Text of the other files by <see cref="ReferenceBundler.Normalize"/>.</param>
+    public static ApiDefinition Load(string name, string text, string path, IReadOnlyDictionary<string, string> files)
     {
         var diagnostics = new List<ApiDiagnostic>();
         ApiDefinition? definition = null;
 
         try
         {
-            definition = Read(name, text, diagnostics);
+            definition = Read(name, text, ReferenceBundler.Normalize(path), files, diagnostics);
         }
 #pragma warning disable CA1031 // A broken input file must become a diagnostic, not a generator crash.
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -41,9 +48,19 @@ internal static class OpenApiLoader
         };
     }
 
-    private static ApiDefinition? Read(string name, string text, List<ApiDiagnostic> diagnostics)
+    private static readonly Dictionary<string, string> _noFiles = new(StringComparer.Ordinal);
+
+    private static bool IsJson(string name) => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+
+    private static ApiDefinition? Read(
+        string name,
+        string text,
+        string path,
+        IReadOnlyDictionary<string, string> files,
+        List<ApiDiagnostic> diagnostics
+    )
     {
-        var isJson = name.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        var isJson = IsJson(name);
         var settings = new OpenApiReaderSettings { LoadExternalRefs = false };
         settings.AddYamlReader();
 
@@ -51,17 +68,27 @@ internal static class OpenApiLoader
         var version = Version(raw, out var isSwagger);
         var isModern = !isSwagger && version is not null && !version.StartsWith("3.0", StringComparison.Ordinal);
         var tree = new List<ApiDiagnostic>();
+        var bundled =
+            raw is JsonObject definitionTree
+            && ReferenceBundler.Bundle(
+                definitionTree,
+                path,
+                files,
+                static (file, content) => TryParseTree(content, IsJson(file)),
+                isSwagger,
+                tree
+            );
 
         CheckTree(raw, "#", isNameMap: false, new(isSwagger, isModern), tree);
 
         // The reader gets a rewritten definition where it would lose or reject what the version allows.
-        if (raw is JsonObject root && (isSwagger || isModern))
+        if (raw is JsonObject root && (isSwagger || isModern || bundled))
         {
             if (isSwagger)
             {
                 SpecNormalizer.Swagger(root, tree);
             }
-            else
+            else if (isModern)
             {
                 SpecNormalizer.Schemas(root, "#", isNameMap: false, tree);
             }
@@ -85,7 +112,20 @@ internal static class OpenApiLoader
 
         foreach (var error in result?.Errors ?? [])
         {
-            diagnostics.Add(new(ApiDiagnostic.Invalid, Locate(error), error.Message));
+            var pointer = Locate(error);
+            var keyword = pointer.Substring(pointer.LastIndexOf('/') + 1);
+
+            // 3.0 and Swagger 2.0 do not know the keywords of JSON Schema. The mock ignores them like 3.1 and 3.2.
+            if (
+                keyword is "if" or "then" or "else" or "$dynamicRef" or "patternProperties"
+                && error.Message.Contains(" is not a valid property at ")
+            )
+            {
+                tree.Add(new(ApiDiagnostic.Unsupported, pointer, $"'{keyword}' is not supported and ignored"));
+                continue;
+            }
+
+            diagnostics.Add(new(ApiDiagnostic.Invalid, pointer, error.Message));
         }
 
         if (document is null || diagnostics.Count > 0)
@@ -118,6 +158,8 @@ internal static class OpenApiLoader
         }
 
         var definition = SchemaComposer.Compose(new Mapper(document, isSwagger, diagnostics).Map(), diagnostics);
+
+        ExampleValidator.Check(definition, diagnostics);
 
         if (isSwagger)
         {
@@ -233,25 +275,7 @@ internal static class OpenApiLoader
             }
 
             var child = Append(pointer, member.Key);
-            var childIsNameMap =
-                !isNameMap
-                && member.Key
-                    is "additionalOperations"
-                        or "callbacks"
-                        or "content"
-                        or "definitions"
-                        or "examples"
-                        or "headers"
-                        or "links"
-                        or "mediaTypes"
-                        or "parameters"
-                        or "pathItems"
-                        or "paths"
-                        or "properties"
-                        or "requestBodies"
-                        or "responses"
-                        or "schemas"
-                        or "webhooks";
+            var childIsNameMap = !isNameMap && IsNameMap(member.Key);
 
             if (
                 childIsNameMap
@@ -287,15 +311,9 @@ internal static class OpenApiLoader
         List<ApiDiagnostic> diagnostics
     )
     {
+        // The bundler has reported what it could not copy.
         if (!reference.StartsWith("#", StringComparison.Ordinal))
         {
-            diagnostics.Add(
-                new(
-                    ApiDiagnostic.ExternalReference,
-                    pointer + "/$ref",
-                    $"external reference '{reference}' is not loaded"
-                )
-            );
             return;
         }
 
@@ -314,7 +332,28 @@ internal static class OpenApiLoader
         }
     }
 
-    private static bool IsData(string key) =>
+    /// <summary>Members whose keys are names chosen by the definition.</summary>
+    internal static bool IsNameMap(string key) =>
+        key
+            is "additionalOperations"
+                or "callbacks"
+                or "content"
+                or "definitions"
+                or "examples"
+                or "headers"
+                or "links"
+                or "mediaTypes"
+                or "parameters"
+                or "pathItems"
+                or "paths"
+                or "properties"
+                or "requestBodies"
+                or "responses"
+                or "schemas"
+                or "webhooks";
+
+    /// <summary>Members whose values are data and may contain anything.</summary>
+    internal static bool IsData(string key) =>
         key is "const" or "dataValue" or "default" or "enum" or "example" or "value" || IsExtension(key);
 
     private static bool IsExtension(string key) => key.StartsWith("x-", StringComparison.Ordinal);
@@ -578,8 +617,9 @@ internal static class OpenApiLoader
 
                 var isDefaultStyle = CheckSerialization(parameter, known, location);
                 var schema = MapSchema(parameter.Schema, location + "/schema");
+                var examples = Examples(parameter.Example, parameter.Examples);
 
-                result.Add(new(name, known, parameter.Required, schema, isDefaultStyle));
+                result.Add(new(name, known, parameter.Required, schema, isDefaultStyle, new(examples)));
             }
 
             return result;
@@ -729,7 +769,9 @@ internal static class OpenApiLoader
                     Unsupported(location + "/encoding", "'encoding' is not evaluated");
                 }
 
-                result.Add(new(entry.Key, MapSchema(media.Schema, location + "/schema"), MapExample(media, location)));
+                var example = MapExample(media, location);
+                var others = Examples(media.Example, media.Examples).Skip(1);
+                result.Add(new(entry.Key, MapSchema(media.Schema, location + "/schema"), example, new(others)));
             }
 
             return new(result);
@@ -737,6 +779,16 @@ internal static class OpenApiLoader
 
         private static bool EndsWith(string type, string suffix) =>
             type.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Every example written in the definition, in its order.</summary>
+        private static IEnumerable<string> Examples(JsonNode? single, IDictionary<string, IOpenApiExample>? named) =>
+            new[] { ToJson(single) }
+                .Concat(
+                    (named ?? new Dictionary<string, IOpenApiExample>()).Values.Select(static x =>
+                        ToJson(x.DataValue ?? x.Value)
+                    )
+                )
+                .OfType<string>();
 
         private string? MapExample(IOpenApiMediaType media, string pointer)
         {
@@ -828,6 +880,9 @@ internal static class OpenApiLoader
                 Enum = new(schema.Enum?.Select(static value => ToJson(value) ?? "null") ?? []),
                 Default = ToJson(schema.Default),
                 Example = ToJson(example),
+#pragma warning disable CS0618 // See above.
+                OtherExamples = new(schema.Examples?.Skip(1).Select(ToJson).OfType<string>() ?? []),
+#pragma warning restore CS0618
                 Minimum = schema.Minimum,
                 ExclusiveMinimum = schema.ExclusiveMinimum,
                 Maximum = schema.Maximum,

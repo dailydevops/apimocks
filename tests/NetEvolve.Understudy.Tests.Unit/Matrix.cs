@@ -112,7 +112,7 @@ internal static class Matrix
         .Replace("'minimum': 1, 'exclusiveMinimum': true", "'exclusiveMinimum': 1", StringComparison.Ordinal)
         .Replace(
             "'readOnly': true, 'example': 'a-1'",
-            "'readOnly': true, 'examples': [ 'a-1', 'a-2' ]",
+            "'readOnly': true, 'examples': [ 'a-1' ]",
             StringComparison.Ordinal
         );
 

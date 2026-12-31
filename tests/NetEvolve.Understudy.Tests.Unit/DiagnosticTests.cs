@@ -210,5 +210,5 @@ public class DiagnosticTests
 
     [Test]
     public async Task Unknown_member_is_an_error_with_location() =>
-        await HasSingle(Specs.Load("", "'A': { 'if': {} }"), "UST0001", "#/components/schemas/A/if");
+        await HasSingle(Specs.Load("", "'A': { 'nope': {} }"), "UST0001", "#/components/schemas/A/nope");
 }

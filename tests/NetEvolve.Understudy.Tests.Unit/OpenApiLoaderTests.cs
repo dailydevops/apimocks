@@ -13,7 +13,7 @@ public class OpenApiLoaderTests
               'content': {
                 'application/json': {
                   'schema': { '$ref': '#/components/schemas/Order' },
-                  'examples': { 'first': { '$ref': '#/components/examples/One' }, 'second': { 'value': 2 } }
+                  'examples': { 'first': { '$ref': '#/components/examples/One' }, 'second': { 'value': { 'id': 'a-2' } } }
                 }
               }
             }

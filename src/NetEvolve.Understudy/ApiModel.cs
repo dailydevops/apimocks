@@ -62,6 +62,7 @@ internal sealed record ApiDiagnostic(string Id, string Pointer, string Message)
     public const string SecurityNotEvaluated = "UST0004";
     public const string UnsupportedVersion = "UST0005";
     public const string ReservedPath = "UST0009";
+    public const string ContradictingExample = "UST0013";
 
     public static bool IsError(string id) => id is Invalid or ExternalReference or UnsupportedVersion or ReservedPath;
 }
@@ -98,12 +99,14 @@ internal enum ApiParameterLocation
 /// <param name="Required">Whether a request needs it.</param>
 /// <param name="Schema">Schema of the value.</param>
 /// <param name="IsDefaultStyle">Whether <c>style</c> and <c>explode</c> have the defaults of the location.</param>
+/// <param name="Examples">Examples of the parameter, which are only checked.</param>
 internal sealed record ApiParameter(
     string Name,
     ApiParameterLocation In,
     bool Required,
     ApiSchema? Schema,
-    bool IsDefaultStyle = true
+    bool IsDefaultStyle = true,
+    EquatableArray<string> Examples = default
 );
 
 internal sealed record ApiRequestBody(bool Required, EquatableArray<ApiContent> Content);
@@ -117,7 +120,13 @@ internal sealed record ApiResponse(string Status, EquatableArray<ApiContent> Con
 /// <param name="ContentType">Media type as written in the definition.</param>
 /// <param name="Schema">Schema of the body.</param>
 /// <param name="Example">Example of the media type (first of several) as JSON text.</param>
-internal sealed record ApiContent(string ContentType, ApiSchema? Schema, string? Example);
+/// <param name="OtherExamples">The further examples, which are only checked.</param>
+internal sealed record ApiContent(
+    string ContentType,
+    ApiSchema? Schema,
+    string? Example,
+    EquatableArray<string> OtherExamples = default
+);
 
 internal enum ApiType
 {
@@ -184,6 +193,9 @@ internal sealed record ApiSchema
     public string? Default { get; init; }
 
     public string? Example { get; init; }
+
+    /// <summary>The further <c>examples</c> of 3.1, which are only checked.</summary>
+    public EquatableArray<string> OtherExamples { get; init; }
 
     public string? Minimum { get; init; }
 
