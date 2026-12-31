@@ -172,6 +172,21 @@ public class DtoTests
     }
 
     [Test]
+    public async Task Escaped_names_and_values_are_recognized()
+    {
+        var (assembly, _) = Compile(
+            "",
+            "'E': { 'type': 'object', 'properties': { 'kind': { 'type': 'string', 'enum': [ 'open' ] } } }"
+        );
+
+        var written = Write(assembly, "E", Read(assembly, "E", "{'k\\u0069nd':'op\\u0065n'}"));
+
+        _ = await Assert.That(written).IsEqualTo(Specs.Json("{'kind':'open'}"));
+        _ = await Assert.That(() => Read(assembly, "E", "{'\\uD800':1}")).Throws<JsonException>();
+        _ = await Assert.That(() => Read(assembly, "E", "{'kind':'\\uD800'}")).Throws<JsonException>();
+    }
+
+    [Test]
     public async Task Invalid_utf8_is_a_JsonException()
     {
         var (assembly, _) = Compile("");
