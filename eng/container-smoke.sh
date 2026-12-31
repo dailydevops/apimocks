@@ -9,11 +9,11 @@ repository="$(cd "$(dirname "$0")/.." && pwd)"
 expected_arch="${1:-$(docker version --format '{{.Server.Arch}}')}"
 work="$(mktemp -d)"
 image=mocks/shop:smoke
-container=understudy-smoke
+container=apimocks-smoke
 trap 'docker rm -f "$container" "$container-unknown" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 export NUGET_PACKAGES="$work/packages"
 
-for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime; do
+for project in NetEvolve.ApiMocks NetEvolve.ApiMocks.Runtime; do
   dotnet pack "$repository/src/$project" -c Release -o "$work/feed" -p:IsPackable=true -p:Version=0.0.0-smoke
 done
 
@@ -72,7 +72,7 @@ echo 'Largest files:'
 docker export "$container" | tar -tv | sort -k3,3nr | awk 'NR <= 15 { print "  " $3 " " $6 }'
 ((unpacked < 50000000)) || { echo 'the image has to stay below 50 MB'; exit 1; }
 files="$(docker export "$container" | tar -t)"
-definitions="$(grep -E '(^|/)(orders|payments)\.(json|yaml)$|understudy\.lock\.json' <<< "$files" || true)"
+definitions="$(grep -E '(^|/)(orders|payments)\.(json|yaml)$|apimocks\.lock\.json' <<< "$files" || true)"
 ! grep -E '\.(dbg|pdb)$' <<< "$files" || { echo 'debug symbols are in the image'; exit 1; }
 [[ -z "$definitions" ]] || { echo "definitions are in the image: $definitions"; exit 1; }
 ! grep -E '\.(key|pfx|p12)$' <<< "$files" || { echo 'a private key is in the image'; exit 1; }

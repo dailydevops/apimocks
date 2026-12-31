@@ -1,6 +1,6 @@
-# Using Understudy
+# Using ApiMocks
 
-Understudy turns one or more OpenAPI definitions into a standalone API mock at build time.
+ApiMocks turns one or more OpenAPI definitions into a standalone API mock at build time.
 
 > [!CAUTION]
 > **No real data and no credentials in definitions.** Examples, `default`, `const` and `enum` values of a definition, and
@@ -10,7 +10,7 @@ Understudy turns one or more OpenAPI definitions into a standalone API mock at b
 
 > [!CAUTION]
 > **The mock has no authentication. Do not expose it publicly.** `security` in a definition is not evaluated
-> ([UST0004](diagnostics.md#ust0004)): every caller gets an answer, can list the scenarios and can switch them with a
+> ([NAM0004](diagnostics.md#nam0004)): every caller gets an answer, can list the scenarios and can switch them with a
 > header. Run it on your machine, in CI or in a private network only.
 
 ## Requirements
@@ -22,16 +22,16 @@ Understudy turns one or more OpenAPI definitions into a standalone API mock at b
 ## Getting the packages
 
 > [!IMPORTANT]
-> No package is published on NuGet.org yet ([#28](https://github.com/dailydevops/understudy/issues/28)). Until then,
+> No package is published on NuGet.org yet ([#28](https://github.com/dailydevops/apimocks/issues/28)). Until then,
 > pack them from a clone of this repository into a local folder.
 
 From the root of the clone:
 
 ```bash
-for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime NetEvolve.Understudy.Testing NetEvolve.Understudy.Templates; do
-  dotnet pack "src/$project" -c Release -o "$HOME/understudy-feed" -p:IsPackable=true -p:Version=0.0.0-local
+for project in NetEvolve.ApiMocks NetEvolve.ApiMocks.Runtime NetEvolve.ApiMocks.Testing NetEvolve.ApiMocks.Templates; do
+  dotnet pack "src/$project" -c Release -o "$HOME/apimocks-feed" -p:IsPackable=true -p:Version=0.0.0-local
 done
-dotnet new install "$HOME/understudy-feed/NetEvolve.Understudy.Templates.0.0.0-local.nupkg"
+dotnet new install "$HOME/apimocks-feed/NetEvolve.ApiMocks.Templates.0.0.0-local.nupkg"
 ```
 
 ## Create a mock
@@ -39,10 +39,10 @@ dotnet new install "$HOME/understudy-feed/NetEvolve.Understudy.Templates.0.0.0-l
 In a folder outside of the clone:
 
 ```bash
-dotnet new understudy -n Shop.Mock
+dotnet new apimocks -n Shop.Mock
 cd Shop.Mock
 dotnet new nugetconfig
-dotnet nuget add source "$HOME/understudy-feed" --name understudy-local --configfile nuget.config
+dotnet nuget add source "$HOME/apimocks-feed" --name apimocks-local --configfile nuget.config
 dotnet build
 ```
 
@@ -62,9 +62,9 @@ The project contains `orders.yaml`, a scenario in `OrderNotFound.cs` and these s
     <ContainerRepository>mocks/shop-mock</ContainerRepository>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-local" />
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.0.0-local" />
     <!-- Examples of the definitions are shipped in the image, use synthetic data only. -->
-    <UnderstudySpec Include="orders.yaml" Name="Orders" />
+    <ApiMocksSpec Include="orders.yaml" Name="Orders" />
   </ItemGroup>
 </Project>
 ```
@@ -130,29 +130,29 @@ Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2, each as JSON or YAML. `Name` (default:
 
 ```xml
 <ItemGroup>
-  <UnderstudySpec Include="orders.yaml" Name="Orders" />
-  <UnderstudySpec Include="payments.json" Name="Payments" Port="8081" />
+  <ApiMocksSpec Include="orders.yaml" Name="Orders" />
+  <ApiMocksSpec Include="payments.json" Name="Payments" Port="8081" />
 </ItemGroup>
 ```
 
 Requests keep the path of the definition, including the base path of its first `servers` entry (Swagger 2.0:
 `basePath`). All definitions share port 8080; if two of them would answer the same requests, the build fails
-([UST0010](diagnostics.md#ust0010)) and you give one of them another `Port`.
+([NAM0010](diagnostics.md#nam0010)) and you give one of them another `Port`.
 
 References to other files are described under [external references](diagnostics.md#external-references).
 
 ### Definitions by URL
 
 ```xml
-<UnderstudySpec Include="https://api.example.com/openapi.json" Name="Payments" />
+<ApiMocksSpec Include="https://api.example.com/openapi.json" Name="Payments" />
 ```
 
 ```bash
-dotnet build -t:UpdateUnderstudySpecs                    # load all URLs
-dotnet build -t:UpdateUnderstudySpecs -p:Spec=Payments   # only one
+dotnet build -t:UpdateApiMocksSpecs                    # load all URLs
+dotnet build -t:UpdateApiMocksSpecs -p:Spec=Payments   # only one
 ```
 
-The copy is stored in `specs/` together with `specs/understudy.lock.json`; check both in. A normal build never accesses
+The copy is stored in `specs/` together with `specs/apimocks.lock.json`; check both in. A normal build never accesses
 the network. Only `https` is allowed (`http` for loopback addresses), URLs with user name or password are rejected, and
 a protected definition has to be downloaded by you and included as a file. Do not put a secret into the URL: the project
 file and detailed build logs contain it.
@@ -177,7 +177,7 @@ more definitions. This is the one of the template:
 ```csharp
 namespace Shop.Mock;
 
-using NetEvolve.Understudy.Runtime;
+using NetEvolve.ApiMocks.Runtime;
 using Shop.Mock.Orders;
 
 [MockScenario("order-not-found")]
@@ -216,7 +216,7 @@ parameterless constructor and `IMockBehavior`:
 namespace Shop.Mock;
 
 using System;
-using NetEvolve.Understudy.Runtime;
+using NetEvolve.ApiMocks.Runtime;
 
 [MockBehavior]
 public sealed class PositiveIds : IMockBehavior
@@ -304,18 +304,18 @@ One operation: `p => p.Operation == "GetOrder" && p.Name == "id"`.
 
 ## Tests
 
-`NetEvolve.Understudy.Testing` runs one definition in process, without network. Reference it and the mock project from a
+`NetEvolve.ApiMocks.Testing` runs one definition in process, without network. Reference it and the mock project from a
 `net11.0` test project (here with [TUnit](https://tunit.dev)):
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="NetEvolve.Understudy.Testing" Version="0.0.0-local" />
+  <PackageReference Include="NetEvolve.ApiMocks.Testing" Version="0.0.0-local" />
   <ProjectReference Include="../Shop.Mock/Shop.Mock.csproj" />
 </ItemGroup>
 ```
 
 ```csharp
-using NetEvolve.Understudy.Testing;
+using NetEvolve.ApiMocks.Testing;
 using Shop.Mock.Orders;
 
 public class OrderTests

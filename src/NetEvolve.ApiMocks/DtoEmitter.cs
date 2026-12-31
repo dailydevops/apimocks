@@ -1,0 +1,1169 @@
+namespace NetEvolve.ApiMocks;
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using Microsoft.CodeAnalysis.CSharp;
+
+/// <summary>A schema used by a definition, with its public <c>Read{Name}</c> and <c>Write{Name}</c> methods.</summary>
+/// <param name="Name">Suffix of both methods.</param>
+/// <param name="Type">Fully qualified C# type, including <c>?</c>.</param>
+internal sealed record DtoRoot(string Name, string Type);
+
+/// <summary>Generated code of one definition.</summary>
+/// <param name="Source">Namespace with the DTOs and the static class <c>Json</c>.</param>
+/// <param name="Roots">
+/// Bodies by index in <see cref="ApiDefinition.Operations"/> and <c>Request</c> or the response status; the first
+/// JSON media type wins.
+/// </param>
+/// <param name="Operations">
+/// Unique name of each operation in <see cref="ApiDefinition.Operations"/>, also usable as member of the scenario
+/// builder.
+/// </param>
+/// <param name="Diagnostics">Schemas which only got a <c>JsonElement</c> or lost a restriction.</param>
+internal sealed record DtoResult(
+    string Source,
+    IReadOnlyDictionary<(int Operation, string Part), DtoRoot> Roots,
+    IReadOnlyList<string> Operations,
+    IReadOnlyList<ApiDiagnostic> Diagnostics
+);
+
+/// <summary>Generates DTOs and their JSON code for one definition.</summary>
+/// <remarks>
+/// Names and values of the definition are untrusted: identifiers consist of letters and digits only, everything else
+/// appears in the code solely as an escaped literal.
+/// </remarks>
+internal sealed class DtoEmitter
+{
+    private const string Element = "global::System.Text.Json.JsonElement";
+    private const string Token = "global::System.Text.Json.JsonTokenType.";
+
+    // Bounds the recursion of this type over chains of array and dictionary schemas in 'components'.
+    private const int MaxNesting = 32;
+
+    private readonly ApiDefinition _definition;
+    private readonly string _space;
+    private readonly Dictionary<string, ApiSchema> _components = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _componentNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Shape> _componentShapes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _types = new(StringComparer.Ordinal) { "Definition", "Json" };
+    private readonly Dictionary<string, int> _helpers = new(StringComparer.Ordinal);
+    private readonly Queue<(string Type, ApiSchema Schema, string Pointer)> _classes = new();
+    private readonly HashSet<string> _variants = new(StringComparer.Ordinal);
+    private readonly List<(string Class, string Interface)> _implementations = [];
+    private readonly List<ApiDiagnostic> _diagnostics = [];
+    private readonly StringBuilder _dtos = new();
+    private readonly StringBuilder _json = new();
+
+    private DtoEmitter(ApiDefinition definition, string space)
+    {
+        _definition = definition;
+        _space = space;
+    }
+
+    public static DtoResult Emit(ApiDefinition definition, string space, string name)
+    {
+        var emitter = new DtoEmitter(definition, space);
+
+        // The scenario types share the namespace.
+        _ = emitter._types.Add("I" + name + "Scenario");
+        _ = emitter._types.Add("I" + name + "Behavior");
+        _ = emitter._types.Add(name + "ScenarioBuilder");
+        _ = emitter._types.Add(name + "Mock");
+
+        return emitter.Run(name + "ScenarioBuilder");
+    }
+
+    private DtoResult Run(string builder)
+    {
+        // Component names first, so that no generated name of an inline schema can take one.
+        foreach (var schema in _definition.Schemas)
+        {
+            _components[schema.Name] = schema.Schema;
+            _componentNames[schema.Name] = Unique(_types, Pascal(schema.Name, "Schema"));
+        }
+
+        foreach (var variant in Unions(_definition).SelectMany(x => x.Variants))
+        {
+            _ = _variants.Add(_componentNames[variant.Component]);
+        }
+
+        var rootNames = new HashSet<string>(StringComparer.Ordinal);
+        var roots = new Dictionary<(int, string), DtoRoot>();
+
+        foreach (var schema in _definition.Schemas)
+        {
+            _ = Root(Unique(rootNames, _componentNames[schema.Name]), Component(schema.Name, 0));
+        }
+
+        // An operation becomes a property and a nested class of the scenario builder, next to these members.
+        var members = new HashSet<string>(StringComparer.Ordinal)
+        {
+            builder,
+            "AddTo",
+            "Equals",
+            "Finalize",
+            "GetHashCode",
+            "GetType",
+            "MemberwiseClone",
+            "ReferenceEquals",
+            "ToString",
+        };
+        var operations = new List<string>();
+
+        for (var index = 0; index < _definition.Operations.Count; index++)
+        {
+            var operation = _definition.Operations[index];
+#pragma warning disable CA1308 // Methods and the keys of a path item are lower case.
+            var method = operation.Method.ToLowerInvariant();
+#pragma warning restore CA1308
+            var name = Member(members, Pascal(operation.OperationId ?? method + " " + operation.Path, "Operation"));
+            operations.Add(name);
+            var pointer = "#/paths/" + Escape(operation.Path) + "/" + method;
+
+            foreach (var parameter in operation.Parameters)
+            {
+                if (parameter.Schema is { } schema)
+                {
+                    _ = ShapeOf(schema, name + Pascal(parameter.Name, "Value") + "Parameter", pointer, 0);
+                }
+            }
+
+            Bodies(operation.RequestBody?.Content, "Request", name + "Request", pointer + "/requestBody");
+
+            foreach (var response in operation.Responses)
+            {
+                Bodies(
+                    response.Content,
+                    response.Status,
+                    name + "Response" + Pascal(response.Status, "Status").TrimStart('_'),
+                    pointer + "/responses/" + response.Status
+                );
+            }
+
+            void Bodies(EquatableArray<ApiContent>? content, string part, string hint, string location)
+            {
+                foreach (var entry in content ?? default)
+                {
+                    if (entry.Schema is { } schema && IsJson(entry.ContentType))
+                    {
+                        var root = Unique(rootNames, hint);
+                        var dto = Root(root, ShapeOf(schema, root, location, 0));
+
+                        if (!roots.ContainsKey((index, part)))
+                        {
+                            roots.Add((index, part), dto);
+                        }
+                    }
+                }
+            }
+        }
+
+        while (_classes.Count > 0)
+        {
+            var (type, schema, pointer) = _classes.Dequeue();
+            Class(type, schema, pointer);
+        }
+
+        // A union may be found after its variants, so the interfaces are added in a second part of the class.
+        foreach (var variant in _implementations.Distinct().GroupBy(x => x.Class, x => x.Interface))
+        {
+            var type = variant.Key.Substring(variant.Key.LastIndexOf('.') + 1);
+            _ = _dtos.Append(
+                $"    public sealed partial class {type} : {string.Join(", ", variant)}\n    {{\n    }}\n\n"
+            );
+        }
+
+        var source =
+            "#nullable enable\n#pragma warning disable CS1591\nnamespace "
+            + _space
+            + "\n{\n"
+            + _dtos
+            + "    public static class Json\n    {\n"
+            + _json
+            + Helpers
+            + "    }\n}\n";
+
+        return new(source, roots, operations, _diagnostics);
+    }
+
+    /// <summary>All unions, so that a variant is a class even before its union is emitted.</summary>
+    private static IEnumerable<ApiSchema> Unions(ApiDefinition definition)
+    {
+        var pending = new Stack<ApiSchema?>(
+            definition
+                .Schemas.Select(x => x.Schema)
+                .Concat(
+                    definition.Operations.SelectMany(operation =>
+                        operation
+                            .Parameters.Select(x => x.Schema)
+                            .Concat(
+                                (operation.RequestBody?.Content ?? default)
+                                    .Concat(operation.Responses.SelectMany(x => x.Content))
+                                    .Select(x => x.Schema)
+                            )
+                            .OfType<ApiSchema>()
+                    )
+                )
+        );
+
+        while (pending.Count > 0)
+        {
+            if (pending.Pop() is not { } schema)
+            {
+                continue;
+            }
+
+            if (schema.Variants.Count > 0)
+            {
+                yield return schema;
+            }
+
+            pending.Push(schema.Items);
+            pending.Push(schema.AdditionalProperties);
+
+            foreach (var property in schema.Properties)
+            {
+                pending.Push(property.Schema);
+            }
+        }
+    }
+
+    private static bool IsJson(string contentType)
+    {
+        var type = contentType.Split(';')[0].Trim();
+
+        return type.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+            || type.EndsWith("+json", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private DtoRoot Root(string name, Shape shape)
+    {
+        var type = shape.Declared;
+        _ = _json.Append(
+            $$"""
+                    public static {{type}} Read{{name}}(global::System.ReadOnlyMemory<byte> utf8Json)
+                    {
+                        var reader = _Start(utf8Json.Span);
+                        var value = R{{Helper(shape)}}(ref reader, "$");
+                        _End(ref reader);
+                        return value;
+                    }
+
+                    public static byte[] Write{{name}}({{type}} value)
+                    {
+                        var buffer = new global::System.Buffers.ArrayBufferWriter<byte>();
+                        using (var writer = new global::System.Text.Json.Utf8JsonWriter(buffer, _WriterOptions))
+                        {
+                            W{{Helper(shape)}}(writer, value);
+                        }
+
+                        return buffer.WrittenSpan.ToArray();
+                    }
+
+
+            """
+        );
+
+        return new(name, type);
+    }
+
+    /// <summary>C# type of a schema and how its non-null value is read and written.</summary>
+    private sealed record Shape(string Type, string Read, string Write, bool Nullable = false)
+    {
+        public string Declared => Nullable ? Type + "?" : Type;
+    }
+
+    private Shape Component(string name, int nesting)
+    {
+        if (_componentShapes.TryGetValue(name, out var known))
+        {
+            return known;
+        }
+
+        var pointer = "#/components/schemas/" + Escape(name);
+
+        if (!_components.TryGetValue(name, out var schema) || !_visiting.Add(name))
+        {
+            return Untyped(pointer, "a recursive array, dictionary or alias has no C# type");
+        }
+
+        // The name was reserved for exactly this schema.
+        _ = _types.Remove(_componentNames[name]);
+        var shape = ShapeOf(schema, _componentNames[name], pointer, nesting);
+        _ = _visiting.Remove(name);
+        _componentShapes[name] = shape;
+
+        return shape;
+    }
+
+    private Shape Untyped(string pointer, string reason)
+    {
+        _diagnostics.Add(new(ApiDiagnostic.Unsupported, pointer, reason + ", it is a JsonElement"));
+
+        return Any();
+    }
+
+    private static Shape Any() => new(Element, Element + ".ParseValue(ref reader)", "value.WriteTo(writer);");
+
+    private Shape ShapeOf(ApiSchema schema, string hint, string pointer, int nesting)
+    {
+        if (nesting > MaxNesting)
+        {
+            return Untyped(pointer, "the schema is nested too deeply");
+        }
+
+        if (schema.Reference is { } reference)
+        {
+            var target = Component(reference, nesting + 1);
+
+            // 'nullable' next to a composed reference.
+            return schema.Nullable && target.Type != Element ? target with { Nullable = true } : target;
+        }
+
+        if (schema.Variants.Count > 0)
+        {
+            return Union(schema, hint, nesting);
+        }
+
+        // The composer has reported it.
+        if (schema.OneOf.Count > 0)
+        {
+            return Any();
+        }
+
+        if (schema.Enum.Count > 0 && Enumeration(schema, hint, pointer) is { } enumeration)
+        {
+            return enumeration;
+        }
+
+        var shape = schema.Type switch
+        {
+            ApiType.String => Text(schema.Format),
+            ApiType.Integer => schema.Format == "int32" ? Number("int", "Int32") : Number("long", "Int64"),
+            ApiType.Number => schema.Format switch
+            {
+                "float" => Number("float", "Single"),
+                "decimal" => Number("decimal", "Decimal"),
+                _ => Number("double", "Double"),
+            },
+            ApiType.Boolean => new("bool", "_Boolean(ref reader, path)", "writer.WriteBooleanValue(value);"),
+            _ => null,
+        };
+
+        if (shape is null)
+        {
+            // The name of a component is free while its own schema is shaped, an inline one cannot take it over.
+            var isVariant = _variants.Contains(hint) && !_types.Contains(hint);
+            var isObject =
+                isVariant
+                || schema.Type == ApiType.Object
+                || (
+                    schema.Type == ApiType.Any
+                    && (schema.Properties.Count > 0 || schema.AdditionalProperties is not null)
+                );
+
+            if (schema.Type == ApiType.Array || (schema.Type == ApiType.Any && schema.Items is not null))
+            {
+                shape = List(
+                    schema.Items is null ? Any() : ShapeOf(schema.Items, hint + "Item", pointer + "/items", nesting + 1)
+                );
+            }
+            else if (!isObject)
+            {
+                // Any value, including null.
+                return Any();
+            }
+            else if (
+                !isVariant
+                && schema.Properties.Count == 0
+                && schema.Required.Count == 0
+                && (schema.AdditionalProperties is not null || schema.AdditionalPropertiesAllowed)
+            )
+            {
+                shape = Map(
+                    schema.AdditionalProperties is null
+                        ? Any()
+                        : ShapeOf(
+                            schema.AdditionalProperties,
+                            hint + "Value",
+                            pointer + "/additionalProperties",
+                            nesting + 1
+                        )
+                );
+            }
+            else
+            {
+                // The properties are generated later, which ends recursive schemas.
+                var type = Unique(_types, hint);
+                _classes.Enqueue((type, schema, pointer));
+                var full = "global::" + _space + "." + type;
+                var index = Helper(new Shape(full, string.Empty, string.Empty));
+
+                return new(full, $"R{index}(ref reader, path)", $"W{index}(writer, value);", schema.Nullable);
+            }
+        }
+
+        return shape with
+        {
+            Nullable = schema.Nullable,
+        };
+    }
+
+    /// <summary>An interface which the class of every variant implements.</summary>
+    private Shape Union(ApiSchema schema, string hint, int nesting)
+    {
+        var type = Unique(_types, hint);
+        var full = "global::" + _space + "." + type;
+        var key = new Shape(full, string.Empty, string.Empty);
+        var index = Helper(key);
+        var property = Literal(schema.Discriminator!);
+        var expected = Literal("one of " + string.Join(", ", schema.Variants.Select(x => Literal(x.Value))));
+        var read = new StringBuilder();
+        var write = new StringBuilder();
+
+        _ = _dtos.Append($"    public interface {type}\n    {{\n    }}\n\n");
+
+        foreach (var variant in schema.Variants.GroupBy(x => x.Component, StringComparer.Ordinal))
+        {
+            var shape = Component(variant.Key, nesting + 1);
+            var helper = Helper(shape with { Nullable = false });
+            var values = variant.Select(x => Literal(x.Value)).ToList();
+            _implementations.Add((shape.Type, full));
+            _ = read.Append($"                {string.Join(" or ", values)} => R{helper}(ref reader, path),\n");
+            _ = write.Append(
+                $"                case {shape.Type} v:\n"
+                    + $"                    _Variant(writer, buffer => W{helper}(buffer, v), {property}, "
+                    + $"new string[] {{ {string.Join(", ", values)} }});\n"
+                    + "                    break;\n"
+            );
+        }
+
+        _ = _json.Append(
+            $$"""
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                    {
+                        _Expect(ref reader, {{Token}}StartObject, path, "an object");
+                        return _Discriminator(reader, {{property}}, path) switch
+                        {
+            {{read}}                _ => throw _Error(_Member(path, {{property}}), {{expected}}),
+                        };
+                    }
+
+                    private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{full}} value)
+                    {
+                        switch (value)
+                        {
+            {{write}}                default:
+                                throw new global::System.Text.Json.JsonException("unknown variant of a union");
+                        }
+                    }
+
+
+            """
+        );
+
+        return new(full, $"R{index}(ref reader, path)", $"W{index}(writer, value);", schema.Nullable);
+    }
+
+    private static Shape Text(string? format)
+    {
+        return format switch
+        {
+            "date-time" => Parsed("global::System.DateTimeOffset", "DateTime"),
+            "date" => Parsed("global::System.DateOnly", "Date") with
+            {
+                Write =
+                    "writer.WriteStringValue(value.ToString(\"O\", "
+                    + "global::System.Globalization.CultureInfo.InvariantCulture));",
+            },
+            "uuid" => Parsed("global::System.Guid", "Guid"),
+            "byte" => Parsed("byte[]", "Bytes") with { Write = "writer.WriteBase64StringValue(value);" },
+            _ => new("string", "_String(ref reader, path)", "writer.WriteStringValue(value);"),
+        };
+
+        static Shape Parsed(string type, string helper) =>
+            new(type, $"_{helper}(ref reader, path)", "writer.WriteStringValue(value);");
+    }
+
+    private static Shape Number(string type, string clr) =>
+        new(type, $"_{clr}(ref reader, path)", "writer.WriteNumberValue(value);");
+
+    private Shape List(Shape item)
+    {
+        var type = $"global::System.Collections.Generic.List<{item.Declared}>";
+        var key = new Shape(type, string.Empty, string.Empty);
+
+        if (!_helpers.ContainsKey(type))
+        {
+            var index = Helper(key);
+            var element = Helper(item);
+            _ = _json.Append(
+                $$"""
+                        private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                        {
+                            _Expect(ref reader, {{Token}}StartArray, path, "an array");
+                            var list = new {{type}}();
+                            while (reader.Read() && reader.TokenType != {{Token}}EndArray)
+                            {
+                                list.Add(R{{element}}(ref reader, _Item(path, list.Count)));
+                            }
+
+                            return list;
+                        }
+
+                        private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{type}} value)
+                        {
+                            writer.WriteStartArray();
+                            foreach (var item in value)
+                            {
+                                W{{element}}(writer, item);
+                            }
+
+                            writer.WriteEndArray();
+                        }
+
+
+                """
+            );
+        }
+
+        var helper = _helpers[type];
+
+        return new(type, $"R{helper}(ref reader, path)", $"W{helper}(writer, value);");
+    }
+
+    private Shape Map(Shape item)
+    {
+        var type = $"global::System.Collections.Generic.Dictionary<string, {item.Declared}>";
+
+        if (!_helpers.ContainsKey(type))
+        {
+            var index = Helper(new Shape(type, string.Empty, string.Empty));
+            var element = Helper(item);
+            _ = _json.Append(
+                $$"""
+                        private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                        {
+                            _Expect(ref reader, {{Token}}StartObject, path, "an object");
+                            var map = new {{type}}(global::System.StringComparer.Ordinal);
+                            while (reader.Read() && reader.TokenType == {{Token}}PropertyName)
+                            {
+                                var name = _Text(ref reader, path);
+                                reader.Read();
+                                map[name] = R{{element}}(ref reader, _Member(path, name));
+                            }
+
+                            return map;
+                        }
+
+                        private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{type}} value)
+                        {
+                            writer.WriteStartObject();
+                            foreach (var item in value)
+                            {
+                                writer.WritePropertyName(item.Key);
+                                W{{element}}(writer, item.Value);
+                            }
+
+                            writer.WriteEndObject();
+                        }
+
+
+                """
+            );
+        }
+
+        var helper = _helpers[type];
+
+        return new(type, $"R{helper}(ref reader, path)", $"W{helper}(writer, value);");
+    }
+
+    /// <summary>
+    /// Index of the methods <c>R{index}</c> and <c>W{index}</c> of a shape. Those of scalars and nullable values are
+    /// emitted here, those of lists, dictionaries and classes by their own methods.
+    /// </summary>
+    private int Helper(Shape shape)
+    {
+        var key = shape.Declared;
+
+        if (_helpers.TryGetValue(key, out var index))
+        {
+            return index;
+        }
+
+        if (shape.Nullable)
+        {
+            var inner = Helper(shape with { Nullable = false });
+            index = _helpers.Count;
+            _helpers.Add(key, index);
+            _ = _json.Append(
+                $$"""
+                        private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path) =>
+                            reader.TokenType == {{Token}}Null ? default({{key}}) : R{{inner}}(ref reader, path);
+
+                        private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{key}} value)
+                        {
+                            if (value is { } present)
+                            {
+                                W{{inner}}(writer, present);
+                            }
+                            else
+                            {
+                                writer.WriteNullValue();
+                            }
+                        }
+
+
+                """
+            );
+
+            return index;
+        }
+
+        index = _helpers.Count;
+        _helpers.Add(key, index);
+
+        // Lists, dictionaries and classes register with empty code and append their methods themselves.
+        if (shape.Read.Length > 0 && !shape.Read.StartsWith("R", StringComparison.Ordinal))
+        {
+            _ = _json.Append(
+                $$"""
+                        private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path) =>
+                            {{shape.Read}};
+
+                        private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{key}} value)
+                        {
+                            {{shape.Write}}
+                        }
+
+
+                """
+            );
+        }
+
+        return index;
+    }
+
+    /// <summary>String and integer enums, <see langword="null"/> if the values fit no C# enum.</summary>
+    private Shape? Enumeration(ApiSchema schema, string hint, string pointer)
+    {
+        var values = new List<string>();
+        var nullable = schema.Nullable;
+        var isText = schema.Type is ApiType.String or ApiType.Any;
+        var isInteger = schema.Type == ApiType.Integer;
+
+        foreach (var json in schema.Enum)
+        {
+            using var document = JsonDocument.Parse(json);
+            var value = document.RootElement;
+
+            if (value.ValueKind == JsonValueKind.Null)
+            {
+                nullable = true;
+            }
+            else if (isText && value.ValueKind == JsonValueKind.String)
+            {
+                values.Add(value.GetString()!);
+            }
+            else if (isInteger && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number))
+            {
+                values.Add(number.ToString(CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                isText = false;
+                isInteger = false;
+                break;
+            }
+        }
+
+        if (values.Count == 0 || !(isText || isInteger))
+        {
+            _diagnostics.Add(
+                new(ApiDiagnostic.Unsupported, pointer + "/enum", "only string and integer enums are enforced")
+            );
+            return null;
+        }
+
+        var type = Unique(_types, hint);
+        var full = "global::" + _space + "." + type;
+        var members = new HashSet<string>(StringComparer.Ordinal);
+        var declarations = new StringBuilder();
+        var read = new StringBuilder();
+        var write = new StringBuilder();
+
+        foreach (var value in values.Distinct(StringComparer.Ordinal))
+        {
+            var member = Unique(members, isText ? Pascal(value, "Empty") : "Value" + value.Replace("-", "Minus"));
+            var literal = isText ? Literal(value) : value + "L";
+            _ = declarations.Append("        ").Append(member);
+
+            if (isInteger)
+            {
+                _ = declarations.Append(" = ").Append(literal);
+            }
+
+            _ = declarations.Append(",\n");
+            _ = read.Append($"                {literal} => {full}.{member},\n");
+            _ = write.Append($"                {full}.{member} => {literal},\n");
+        }
+
+        _ = _dtos.Append($"    public enum {type}{(isInteger ? " : long" : "")}\n    {{\n{declarations}    }}\n\n");
+
+        var index = Helper(new Shape(full, string.Empty, string.Empty));
+        var expected = Literal("one of " + string.Join(", ", values.Select(Literal)));
+        var (token, get, method) = isText
+            ? ("String", "_Text(ref reader, path)", "WriteStringValue")
+            : ("Number", "_Int64(ref reader, path)", "WriteNumberValue");
+
+        _ = _json.Append(
+            $$"""
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                    {
+                        _Expect(ref reader, {{Token}}{{token}}, path, {{expected}});
+                        return {{get}} switch
+                        {
+            {{read}}                _ => throw _Error(path, {{expected}}),
+                        };
+                    }
+
+                    private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{full}} value) =>
+                        writer.{{method}}(value switch
+                        {
+            {{write}}                _ => throw new global::System.Text.Json.JsonException("undefined enum value"),
+                        });
+
+
+            """
+        );
+
+        return new(full, $"R{index}(ref reader, path)", $"W{index}(writer, value);", nullable);
+    }
+
+    private void Class(string type, ApiSchema schema, string pointer)
+    {
+        var full = "global::" + _space + "." + type;
+        var index = _helpers[full];
+        var members = new HashSet<string>(StringComparer.Ordinal)
+        {
+            type,
+            "AdditionalProperties",
+            "Equals",
+            "GetHashCode",
+            "GetType",
+            "MemberwiseClone",
+            "ReferenceEquals",
+            "ToString",
+        };
+        var declarations = new StringBuilder();
+        var locals = new StringBuilder();
+        var cases = new StringBuilder();
+        var checks = new StringBuilder();
+        var assignments = new StringBuilder();
+        var writes = new StringBuilder();
+        var additional = schema.AdditionalProperties;
+        var required = new HashSet<string>(schema.Required, StringComparer.Ordinal);
+
+        // A required name without a property schema is a property all the same.
+        var properties = schema
+            .Properties.Concat(
+                required
+                    .Where(name => schema.Properties.All(property => property.Name != name))
+                    .Select(name => new ApiNamedSchema(name, additional ?? new()))
+            )
+            .ToList();
+
+        for (var i = 0; i < properties.Count; i++)
+        {
+            var (json, property) = (properties[i].Name, properties[i].Schema);
+            var name = Unique(members, Pascal(json, "Value"));
+            var shape = ShapeOf(property, type + name, pointer + "/properties/" + Escape(json), 0);
+
+            // ponytail: one DTO for request and response, so readOnly and writeOnly properties cannot be required.
+            var isRequired = required.Contains(json) && !IsOneWay(property);
+            var declared = isRequired ? shape.Declared : shape.Type + "?";
+            var literal = Literal(json);
+            var helper = Helper(shape);
+
+            _ = declarations.Append(
+                $"        public {(isRequired ? "required " : "")}{declared} {name} {{ get; init; }}\n"
+            );
+            _ = locals.Append($"            {declared} f{i} = default!;\n");
+            // Only required properties are tracked, an unread flag would be a compiler warning.
+            var found = isRequired ? $" h{i} = true;" : string.Empty;
+            _ = cases.Append(
+                $"                    case {literal}: f{i} = R{helper}(ref reader, member);{found} break;\n"
+            );
+            _ = assignments.Append($"                {name} = f{i},\n");
+
+            if (isRequired)
+            {
+                _ = locals.Append($"            var h{i} = false;\n");
+                _ = checks.Append(
+                    $"            if (!h{i})\n            {{\n                throw _Missing(path, {literal});\n"
+                        + "            }\n\n"
+                );
+                _ = writes.Append(
+                    $"            writer.WritePropertyName({literal});\n"
+                        + $"            W{helper}(writer, value.{name});\n"
+                );
+            }
+            else
+            {
+                // ponytail: an explicit null of an optional nullable property is written back as absent.
+                _ = writes.Append(
+                    $"            if (value.{name} is {{ }} p{i})\n            {{\n"
+                        + $"                writer.WritePropertyName({literal});\n"
+                        + $"                W{helper}(writer, p{i});\n            }}\n\n"
+                );
+            }
+        }
+
+        var other = "reader.Skip(); break;";
+        var rest = string.Empty;
+
+        if (additional is not null)
+        {
+            var shape = ShapeOf(additional, type + "Value", pointer + "/additionalProperties", 0);
+            var helper = Helper(shape);
+            var map = $"global::System.Collections.Generic.Dictionary<string, {shape.Declared}>";
+            _ = declarations.Append(
+                $"        public {map} AdditionalProperties {{ get; init; }} =\n"
+                    + "            new(global::System.StringComparer.Ordinal);\n"
+            );
+            _ = locals.Append($"            var rest = new {map}(global::System.StringComparer.Ordinal);\n");
+            _ = assignments.Append("                AdditionalProperties = rest,\n");
+            other = $"rest[name] = R{helper}(ref reader, member); break;";
+
+            // A declared property must not be written twice. A switch stays flat for any number of them.
+            var declaredNames = string.Concat(
+                properties.Select(property => $"                    case {Literal(property.Name)}:\n")
+            );
+            rest =
+                "            foreach (var item in value.AdditionalProperties)\n            {\n"
+                + "                switch (item.Key)\n                {\n"
+                + (declaredNames.Length == 0 ? string.Empty : declaredNames + "                        break;\n")
+                + "                    default:\n"
+                + "                        writer.WritePropertyName(item.Key);\n"
+                + $"                        W{helper}(writer, item.Value);\n"
+                + "                        break;\n                }\n            }\n\n";
+        }
+        else if (!schema.AdditionalPropertiesAllowed)
+        {
+            other = "throw _Error(member, \"no additional property\");";
+        }
+
+        _ = _dtos.Append($"    public sealed partial class {type}\n    {{\n{declarations}    }}\n\n");
+        _ = _json.Append(
+            $$"""
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                    {
+                        _Expect(ref reader, {{Token}}StartObject, path, "an object");
+            {{locals}}            while (reader.Read() && reader.TokenType == {{Token}}PropertyName)
+                        {
+                            var name = _Text(ref reader, path);
+                            var member = _Member(path, name);
+                            reader.Read();
+                            switch (name)
+                            {
+            {{cases}}                    default: {{other}}
+                            }
+                        }
+
+            {{checks}}            return new {{full}}
+                        {
+            {{assignments}}            };
+                    }
+
+                    private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{full}} value)
+                    {
+                        writer.WriteStartObject();
+            {{writes}}{{rest}}            writer.WriteEndObject();
+                    }
+
+
+            """
+        );
+    }
+
+    private bool IsOneWay(ApiSchema schema)
+    {
+        for (var i = 0; i < MaxNesting && schema.Reference is { } name; i++)
+        {
+            if (!_components.TryGetValue(name, out var target))
+            {
+                break;
+            }
+
+            if (schema.ReadOnly || schema.WriteOnly)
+            {
+                break;
+            }
+
+            schema = target;
+        }
+
+        return schema.ReadOnly || schema.WriteOnly;
+    }
+
+    internal static string Pascal(string text, string fallback)
+    {
+        var name = new StringBuilder(text.Length);
+        var upper = true;
+
+        foreach (var c in text)
+        {
+            if (!char.IsLetterOrDigit(c))
+            {
+                upper = true;
+                continue;
+            }
+
+            _ = name.Append(upper ? char.ToUpperInvariant(c) : c);
+            upper = false;
+        }
+
+        var result = name.Length == 0 ? fallback : name.ToString();
+
+        return char.IsLetter(result[0]) ? result : "_" + result;
+    }
+
+    /// <summary>A name which is free as it is and with the suffix <c>Builder</c>.</summary>
+    private static string Member(HashSet<string> used, string name)
+    {
+        name = name.Length > 200 ? name.Substring(0, 200) : name;
+        var result = name;
+
+        for (var suffix = 2; used.Contains(result) || used.Contains(result + "Builder"); suffix++)
+        {
+            result = name + suffix.ToString(CultureInfo.InvariantCulture);
+        }
+
+        _ = used.Add(result);
+        _ = used.Add(result + "Builder");
+
+        return result;
+    }
+
+    internal static string Unique(HashSet<string> used, string name)
+    {
+        // Names of nested inline schemas add up, identifiers of the compiler are limited.
+        name = name.Length > 200 ? name.Substring(0, 200) : name;
+        var result = name;
+
+        for (var suffix = 2; !used.Add(result); suffix++)
+        {
+            result = name + suffix.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return result;
+    }
+
+    private static string Literal(string value) => SymbolDisplay.FormatLiteral(value, quote: true);
+
+    private static string Escape(string segment) => segment.Replace("~", "~0").Replace("/", "~1");
+
+    private const string Helpers = """
+                private static readonly global::System.Text.Json.JsonWriterOptions _WriterOptions =
+                    new global::System.Text.Json.JsonWriterOptions { MaxDepth = 64 };
+
+                private static global::System.Text.Json.Utf8JsonReader _Start(global::System.ReadOnlySpan<byte> utf8Json)
+                {
+                    if (!global::System.Text.Unicode.Utf8.IsValid(utf8Json))
+                    {
+                        throw _Error("$", "valid UTF-8");
+                    }
+
+                    var reader = new global::System.Text.Json.Utf8JsonReader(
+                        utf8Json,
+                        new global::System.Text.Json.JsonReaderOptions { MaxDepth = 64 });
+                    reader.Read();
+                    return reader;
+                }
+
+                private static void _End(ref global::System.Text.Json.Utf8JsonReader reader)
+                {
+                    // Throws on anything but whitespace.
+                    reader.Read();
+                }
+
+                // Reads ahead on a copy, the variant then reads the whole object.
+            private static string? _Discriminator(
+                global::System.Text.Json.Utf8JsonReader reader,
+                string property,
+                string path)
+            {
+                string? value = null;
+                while (reader.Read() && reader.TokenType == global::System.Text.Json.JsonTokenType.PropertyName)
+                {
+                    var found = _Text(ref reader, path) == property;
+                    reader.Read();
+                    if (found)
+                    {
+                        value = reader.TokenType == global::System.Text.Json.JsonTokenType.String
+                            ? _Text(ref reader, path)
+                            : null;
+                    }
+
+                    reader.Skip();
+                }
+
+                return value;
+            }
+
+            private static void _Variant(
+                global::System.Text.Json.Utf8JsonWriter writer,
+                global::System.Action<global::System.Text.Json.Utf8JsonWriter> write,
+                string property,
+                string[] values)
+            {
+                var buffer = new global::System.Buffers.ArrayBufferWriter<byte>();
+                using (var inner = new global::System.Text.Json.Utf8JsonWriter(buffer, _WriterOptions))
+                {
+                    write(inner);
+                }
+
+                using var document = global::System.Text.Json.JsonDocument.Parse(buffer.WrittenMemory);
+                var named = document.RootElement.TryGetProperty(property, out var current)
+                    && current.ValueKind == global::System.Text.Json.JsonValueKind.String
+                    && global::System.Array.IndexOf(values, current.GetString()) >= 0;
+                writer.WriteStartObject();
+                if (!named)
+                {
+                    writer.WriteString(property, values[0]);
+                }
+
+                foreach (var member in document.RootElement.EnumerateObject())
+                {
+                    if (named || !member.NameEquals(property))
+                    {
+                        member.WriteTo(writer);
+                    }
+                }
+
+                writer.WriteEndObject();
+            }
+
+            // Names come from the client and paths grow with every level, so both stay short.
+            private static string _Member(string path, string name) =>
+                path.Length > 256 ? path : path + "." + (name.Length > 64 ? name.Substring(0, 64) : name);
+
+            private static string _Item(string path, int index) => path.Length > 256 ? path : path + "[" + index + "]";
+
+            private static global::System.Text.Json.JsonException _Error(string path, string expected) =>
+                    new global::System.Text.Json.JsonException(path + ": expected " + expected);
+
+                private static global::System.Text.Json.JsonException _Missing(string path, string name) =>
+                    new global::System.Text.Json.JsonException(path + ": missing required property '" + name + "'");
+
+                private static void _Expect(
+                    ref global::System.Text.Json.Utf8JsonReader reader,
+                    global::System.Text.Json.JsonTokenType token,
+                    string path,
+                    string expected)
+                {
+                    if (reader.TokenType != token)
+                    {
+                        throw _Error(path, expected);
+                    }
+                }
+
+                private static string _Text(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    try
+                    {
+                        return reader.GetString()!;
+                    }
+                    catch (global::System.InvalidOperationException)
+                    {
+                        throw _Error(path, "valid UTF-8");
+                    }
+                }
+
+                private static string _String(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a string");
+                    return _Text(ref reader, path);
+                }
+
+                private static bool _Boolean(ref global::System.Text.Json.Utf8JsonReader reader, string path) =>
+                    reader.TokenType == global::System.Text.Json.JsonTokenType.True ? true
+                    : reader.TokenType == global::System.Text.Json.JsonTokenType.False ? false
+                    : throw _Error(path, "a boolean");
+
+                private static int _Int32(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "an integer");
+                    return reader.TryGetInt32(out var value) ? value : throw _Error(path, "an integer");
+                }
+
+                private static long _Int64(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "an integer");
+                    return reader.TryGetInt64(out var value) ? value : throw _Error(path, "an integer");
+                }
+
+                private static float _Single(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "a number");
+                    return reader.TryGetSingle(out var value) && float.IsFinite(value)
+                        ? value
+                        : throw _Error(path, "a number");
+                }
+
+                private static double _Double(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "a number");
+                    return reader.TryGetDouble(out var value) && double.IsFinite(value)
+                        ? value
+                        : throw _Error(path, "a number");
+                }
+
+                private static decimal _Decimal(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.Number, path, "a number");
+                    return reader.TryGetDecimal(out var value) ? value : throw _Error(path, "a number");
+                }
+
+                private static global::System.DateTimeOffset _DateTime(
+                    ref global::System.Text.Json.Utf8JsonReader reader,
+                    string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a date-time");
+                    return reader.TryGetDateTimeOffset(out var value) ? value : throw _Error(path, "a date-time");
+                }
+
+                private static global::System.DateOnly _Date(
+                    ref global::System.Text.Json.Utf8JsonReader reader,
+                    string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a date");
+                    return global::System.DateOnly.TryParseExact(
+                        _Text(ref reader, path),
+                        "yyyy-MM-dd",
+                        global::System.Globalization.CultureInfo.InvariantCulture,
+                        global::System.Globalization.DateTimeStyles.None,
+                        out var value)
+                        ? value
+                        : throw _Error(path, "a date");
+                }
+
+                private static global::System.Guid _Guid(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "a UUID");
+                    return reader.TryGetGuid(out var value) ? value : throw _Error(path, "a UUID");
+                }
+
+                private static byte[] _Bytes(ref global::System.Text.Json.Utf8JsonReader reader, string path)
+                {
+                    _Expect(ref reader, global::System.Text.Json.JsonTokenType.String, path, "base64");
+                    return reader.TryGetBytesFromBase64(out var value) ? value : throw _Error(path, "base64");
+                }
+
+        """;
+}
