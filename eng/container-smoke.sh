@@ -48,6 +48,10 @@ ports="$(docker image inspect "$image" --format '{{json .Config.ExposedPorts}}')
 [[ "$ports" == *'8080/tcp'* && "$ports" == *'8081/tcp'* ]] || { echo "ports not exposed: $ports"; exit 1; }
 
 docker create --name "$container" "$image" >/dev/null
+# The size docker reports depends on its image store (compressed or not), the exported file system does not.
+unpacked="$(docker export "$container" | wc -c)"
+echo "RESULT: unpacked image size $unpacked bytes"
+((unpacked < 50000000)) || { echo 'the image has to stay below 50 MB'; exit 1; }
 files="$(docker export "$container" | tar -t)"
 definitions="$(grep -E '(^|/)(orders|payments)\.(json|yaml)$|understudy\.lock\.json' <<< "$files" || true)"
 [[ -z "$definitions" ]] || { echo "definitions are in the image: $definitions"; exit 1; }
