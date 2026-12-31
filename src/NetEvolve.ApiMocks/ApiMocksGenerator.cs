@@ -450,6 +450,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
             + "    private static void Main(string[] args)\n    {\n"
             + "        var builder = global::Microsoft.AspNetCore.Builder.WebApplication.CreateSlimBuilder(args);\n"
             + (container ? ContainerHost : string.Empty)
+            + QuietRequestLog
             + (https ? HttpsConfiguration : string.Empty)
             + "        global::Microsoft.AspNetCore.Hosting.HostingAbstractionsWebHostBuilderExtensions.UseUrls(\n"
             + "            builder.WebHost, "
@@ -462,6 +463,15 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
             + (https ? RunHttps : "        app.Run();\n")
             + "    }\n}\n";
     }
+
+    // Every request would write several lines to the console. An own log level of the user wins.
+    private const string QuietRequestLog =
+        "        if (builder.Configuration[\"Logging:LogLevel:Microsoft.AspNetCore\"] is null\n"
+        + "            && builder.Configuration[\"Logging:LogLevel:Default\"] is null)\n"
+        + "        {\n"
+        + "            global::Microsoft.Extensions.Logging.FilterLoggingBuilderExtensions.AddFilter(\n"
+        + "                builder.Logging, \"Microsoft.AspNetCore\", global::Microsoft.Extensions.Logging.LogLevel.Warning);\n"
+        + "        }\n";
 
     // The slim builder does not read certificates, neither the development certificate nor Kestrel:Certificates.
     private const string HttpsConfiguration =

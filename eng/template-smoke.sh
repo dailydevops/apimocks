@@ -81,3 +81,4 @@ expect() { # $1 = expected "body status", rest = curl arguments
 }
 expect '{"id":"A-1","quantity":1} 200' https://127.0.0.1:8080/orders/4711
 expect '{"title":"Order not found"} 404' -H 'X-Mock-Scenario: order-not-found' https://127.0.0.1:8080/orders/4711
+! grep -q 'Request starting' mock.log || { echo 'the requests are logged by default'; exit 1; }
