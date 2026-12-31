@@ -855,16 +855,12 @@ internal static class OpenApiLoader
 
             return new()
             {
-                Type = (type & ~JsonSchemaType.Null) switch
-                {
-                    JsonSchemaType.String => ApiType.String,
-                    JsonSchemaType.Integer => ApiType.Integer,
-                    JsonSchemaType.Number => ApiType.Number,
-                    JsonSchemaType.Boolean => ApiType.Boolean,
-                    JsonSchemaType.Array => ApiType.Array,
-                    JsonSchemaType.Object => ApiType.Object,
-                    _ => ApiType.Any,
-                },
+                Type = MapType(type & ~JsonSchemaType.Null),
+                Types = new(
+                    (types & (types - 1)) == 0
+                        ? []
+                        : _simpleTypes.Where(x => (type & x) != 0).Select(static x => MapType(x))
+                ),
                 Nullable = (type & JsonSchemaType.Null) != 0,
                 Format = schema.Format,
                 Properties = new(properties),
@@ -895,6 +891,28 @@ internal static class OpenApiLoader
                 WriteOnly = schema.WriteOnly,
             };
         }
+
+        private static readonly JsonSchemaType[] _simpleTypes =
+        [
+            JsonSchemaType.String,
+            JsonSchemaType.Integer,
+            JsonSchemaType.Number,
+            JsonSchemaType.Boolean,
+            JsonSchemaType.Array,
+            JsonSchemaType.Object,
+        ];
+
+        private static ApiType MapType(JsonSchemaType type) =>
+            type switch
+            {
+                JsonSchemaType.String => ApiType.String,
+                JsonSchemaType.Integer => ApiType.Integer,
+                JsonSchemaType.Number => ApiType.Number,
+                JsonSchemaType.Boolean => ApiType.Boolean,
+                JsonSchemaType.Array => ApiType.Array,
+                JsonSchemaType.Object => ApiType.Object,
+                _ => ApiType.Any,
+            };
 
         private static bool IsUnion(OpenApiSchema schema) => schema.OneOf?.Count > 0 || schema.AnyOf?.Count > 0;
 

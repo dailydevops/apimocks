@@ -72,6 +72,44 @@ public class ExampleTests
         _ = await Assert.That(Contradictions(Response($"'schema': {schema}, 'example': {example}"))).IsEqualTo("");
 
     [Test]
+    [Arguments("oneOf", "{ 'type': 'string' }, { 'type': 'boolean' }", "1")]
+    [Arguments("anyOf", "{ 'type': 'string' }, { 'type': 'boolean' }", "[ 1 ]")]
+    [Arguments("oneOf", "{ 'type': 'string', 'maxLength': 1 }, { 'type': 'boolean' }", "'ab'")]
+    [Arguments("oneOf", "{ 'type': 'integer' }, { 'type': 'boolean' }", "null")]
+    public async Task Example_of_a_union_of_simple_types_is_checked_per_type(string union, string types, string example)
+    {
+        var media = $"'schema': {{ '{union}': [ {types} ] }}, 'example': {example}";
+
+        _ = await Assert.That(Contradictions(Response(media))).IsEqualTo("responses/200/content/application~1json");
+    }
+
+    [Test]
+    public async Task Default_of_a_union_of_simple_types_is_checked_per_type()
+    {
+        const string Union = "'oneOf': [ { 'type': 'string' }, { 'type': 'boolean' } ]";
+        var found = Contradictions(Response($"'schema': {{ {Union}, 'default': 1 }}"));
+
+        _ = await Assert.That(found).IsEqualTo("responses/200/content/application~1json/schema");
+    }
+
+    [Test]
+    [Arguments("'a'", 0)]
+    [Arguments("true", 0)]
+    [Arguments("1", 1)]
+    public async Task Example_of_several_types_of_3_1_is_checked_per_type(string example, int warnings)
+    {
+        var definition = OpenApiLoader.Load(
+            "a.json",
+            Specs.Json(
+                "{ 'openapi': '3.1.0', 'info': { 'title': 't', 'version': '1' }, 'paths': {}, 'components': "
+                    + $"{{ 'schemas': {{ 'A': {{ 'type': [ 'string', 'boolean' ], 'example': {example} }} }} }} }}"
+            )
+        );
+
+        _ = await Assert.That(definition.Diagnostics.Count(d => d.Id == "UST0013")).IsEqualTo(warnings);
+    }
+
+    [Test]
     public async Task Every_example_of_the_definition_is_checked()
     {
         const string Paths = """

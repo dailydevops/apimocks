@@ -198,22 +198,16 @@ internal sealed class ExampleValidator
             return "the value fits none of the schemas of 'oneOf' or 'anyOf'";
         }
 
-        var fits = schema.Type switch
+        if (schema.Types.Count > 0)
         {
-            ApiType.String => kind == JsonValueKind.String,
-            ApiType.Integer => kind == JsonValueKind.Number && IsInteger(value!),
-            ApiType.Number => kind == JsonValueKind.Number,
-            ApiType.Boolean => kind is JsonValueKind.True or JsonValueKind.False,
-            ApiType.Array => kind == JsonValueKind.Array,
-            ApiType.Object => kind == JsonValueKind.Object,
-            _ => true,
-        };
-
-        if (!fits)
+            if (!schema.Types.Any(x => Fits(x, kind, value!)))
+            {
+                return $"the value is of none of the types {string.Join(", ", schema.Types.Select(x => Name(x)))}";
+            }
+        }
+        else if (!Fits(schema.Type, kind, value!))
         {
-#pragma warning disable CA1308 // The names of the types are lower case.
-            return $"the value is not of type '{schema.Type.ToString().ToLowerInvariant()}'";
-#pragma warning restore CA1308
+            return $"the value is not of type {Name(schema.Type)}";
         }
 
         return value switch
@@ -226,8 +220,25 @@ internal sealed class ExampleValidator
         };
     }
 
+    private static bool Fits(ApiType type, JsonValueKind kind, JsonNode value) =>
+        type switch
+        {
+            ApiType.String => kind == JsonValueKind.String,
+            ApiType.Integer => kind == JsonValueKind.Number && IsInteger(value),
+            ApiType.Number => kind == JsonValueKind.Number,
+            ApiType.Boolean => kind is JsonValueKind.True or JsonValueKind.False,
+            ApiType.Array => kind == JsonValueKind.Array,
+            ApiType.Object => kind == JsonValueKind.Object,
+            _ => true,
+        };
+
+#pragma warning disable CA1308 // The names of the types are lower case.
+    private static string Name(ApiType type) => $"'{type.ToString().ToLowerInvariant()}'";
+#pragma warning restore CA1308
+
     /// <summary>Whether the schema restricts nothing about <c>null</c>.</summary>
-    private static bool IsFree(ApiSchema schema) => schema.Enum.Count == 0 && schema.OneOf.Count == 0;
+    private static bool IsFree(ApiSchema schema) =>
+        schema.Enum.Count == 0 && schema.OneOf.Count == 0 && schema.Types.Count == 0;
 
     private string? Variant(ApiSchema union, JsonNode? value, int depth)
     {

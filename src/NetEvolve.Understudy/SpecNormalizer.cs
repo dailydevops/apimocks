@@ -352,6 +352,19 @@ internal static class SpecNormalizer
 
         _ = parameter.Remove(CollectionFormat);
 
+        // The reader rejects these keywords of a parameter. The mock checks none of them in a request anyway.
+        _ = parameter.Remove("minItems");
+
+        foreach (var keyword in new[] { "maxItems", "multipleOf", "uniqueItems" })
+        {
+            var ignored = parameter[keyword] is { } value && value.ToJsonString() != "false";
+
+            if (parameter.Remove(keyword) && ignored)
+            {
+                Unsupported(diagnostics, Append(pointer, keyword), $"'{keyword}' is not supported and ignored");
+            }
+        }
+
         // 'items' may repeat the keyword for nested arrays, which the reader rejects.
         var location = pointer;
 
