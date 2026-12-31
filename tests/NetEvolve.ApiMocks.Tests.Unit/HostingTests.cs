@@ -56,6 +56,24 @@ public class HostingTests
     }
 
     [Test]
+    public async Task Identical_response_bodies_are_emitted_once()
+    {
+        const string ok =
+            "'responses': { '200': { 'description': 'ok', 'content': { 'application/json': "
+            + "{ 'example': 'shared' } } } }";
+        var document =
+            "{ 'openapi': '3.0.3', 'info': { 'title': 't', 'version': '1' }, 'paths': { "
+            + $"'/a': {{ 'get': {{ {ok} }} }}, '/b': {{ 'get': {{ {ok} }} }} }} }}";
+
+        var run = Harness.Run("InProcess", new Spec("a.json", Specs.Json(document)));
+
+        _ = await Assert.That(run.Errors).IsEqualTo("");
+        _ = await Assert.That(run.Sources).Contains("byte[] Body0 =");
+        _ = await Assert.That(run.Sources).DoesNotContain("byte[] Body1 =");
+        _ = await Assert.That(run.Sources).Contains("\"application/json\", Body0);");
+    }
+
+    [Test]
     [Arguments("")]
     [Arguments("InProcess")]
     public async Task In_process_has_no_entry_point(string hosting) =>
