@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
 
 /// <summary>Checks the requests of generated handlers.</summary>
@@ -59,7 +60,11 @@ public static class MockRequest
             (CheckParameters(context, parameters) ?? CheckBody(context, body, bodyRequired, readJson)) is not { } reason
         )
         {
-            context.Features.Set(new RequestBody(WithoutMark(body)));
+            if (body.Length > 0)
+            {
+                context.Features.Set(new RequestBody(WithoutMark(body)));
+            }
+
             return true;
         }
 
@@ -193,7 +198,17 @@ public static class MockRequest
             return null;
         }
 
-        var body = new MemoryStream();
+        // Most requests have no body: no stream and no buffer for them.
+        if (
+            context.Request.ContentLength == 0
+            || context.Features.Get<IHttpRequestBodyDetectionFeature>() is { CanHaveBody: false }
+        )
+        {
+            return ReadOnlyMemory<byte>.Empty;
+        }
+
+        // The declared length saves growing and copying, capped as a client can declare without sending.
+        var body = new MemoryStream((int)Math.Min(context.Request.ContentLength ?? 0, 64 * 1024));
         var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
 
         try
