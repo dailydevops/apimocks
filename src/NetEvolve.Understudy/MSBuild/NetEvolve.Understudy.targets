@@ -8,6 +8,12 @@
     <CompilerVisibleProperty Include="MockHosting" />
   </ItemGroup>
 
+  <!-- The debug symbols are larger than the mock itself and would become part of the image. They stay in the folder
+       'native' of the build output. -->
+  <PropertyGroup Condition="'$(MockHosting)' == 'Container' And '$(CopyOutputSymbolsToPublishDirectory)' == ''">
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(MockHosting)' == 'Container'">
     <ContainerPort Include="8080" Type="tcp" />
     <ContainerPort Include="@(UnderstudySpec->'%(Port)'->Distinct())" Exclude="8080" Type="tcp" />

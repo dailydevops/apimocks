@@ -56,6 +56,7 @@ docker export "$container" | tar -tv | sort -k3,3nr | awk 'NR <= 15 { print "  "
 ((unpacked < 50000000)) || { echo 'the image has to stay below 50 MB'; exit 1; }
 files="$(docker export "$container" | tar -t)"
 definitions="$(grep -E '(^|/)(orders|payments)\.(json|yaml)$|understudy\.lock\.json' <<< "$files" || true)"
+! grep -E '\.(dbg|pdb)$' <<< "$files" || { echo 'debug symbols are in the image'; exit 1; }
 [[ -z "$definitions" ]] || { echo "definitions are in the image: $definitions"; exit 1; }
 
 for run in 1 2 3 4 5; do
