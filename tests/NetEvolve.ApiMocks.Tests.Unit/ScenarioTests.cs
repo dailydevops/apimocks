@@ -263,6 +263,41 @@ public class ScenarioTests
     }
 
     [Test]
+    public async Task When_Rules_ShareOneRequestPerCall(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var app = await StartAsync(
+            """
+            [MockScenario("shared")]
+            public sealed class Shared : IordersScenario
+            {
+                private object _seen = new();
+
+                public void Configure(ordersScenarioBuilder mock)
+                {
+                    mock.GetOrder.When(r => { _seen = r; return false; }).RespondRaw(500, null, "");
+                    mock.GetOrder
+                        .When(r => ReferenceEquals(r, _seen))
+                        .When(r => ReferenceEquals(r, _seen) && r.Id == "1")
+                        .RespondRaw(503, null, "");
+                    mock.GetOrder.When(r => ReferenceEquals(r, _seen) && r.Id == "2").RespondRaw(504, null, "");
+                }
+            }
+            """,
+            "shared",
+            cancellationToken: cancellationToken
+        );
+
+        var (first, _, _) = await SendAsync(app, "GET", "/orders/1", cancellationToken: cancellationToken);
+        var (second, _, _) = await SendAsync(app, "GET", "/orders/2", cancellationToken: cancellationToken);
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(first).IsEqualTo(503);
+        _ = await Assert.That(second).IsEqualTo(504);
+    }
+
+    [Test]
     public async Task Scenario_OperationWhichIsOnlyRead_IsLeftToTheNextOne(
         CancellationToken cancellationToken = default
     )
