@@ -13,7 +13,8 @@ using Microsoft.CodeAnalysis.Text;
 
 /// <summary>
 /// Reads the OpenAPI definitions passed as <c>AdditionalFiles</c> with the metadata <c>UnderstudySpec</c>, emits one
-/// namespace per definition and, depending on <c>MockHosting</c>, the entry point. Operations are not generated yet.
+/// namespace per definition and, depending on <c>MockHosting</c>, the entry point. DTOs come from
+/// <see cref="DtoEmitter"/>; operations are not generated yet.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class UnderstudyGenerator : IIncrementalGenerator
@@ -170,10 +171,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
 
         foreach (var (definition, name, portText) in definitions)
         {
-            foreach (var diagnostic in definition.Diagnostics)
-            {
-                Report(_descriptors[diagnostic.Id], definition.Name, diagnostic.Pointer, diagnostic.Message);
-            }
+            Forward(definition, definition.Diagnostics);
 
             // Name and port end up in the generated code, so nothing unchecked passes this point.
             var port = DefaultPort;
@@ -217,6 +215,10 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
                 .Append("Operations =\n            new global::NetEvolve.Understudy.Runtime.MockOperation[0];\n")
                 .Append("    }\n}\n");
 
+            var dtos = DtoEmitter.Emit(definition, space);
+            Forward(definition, dtos.Diagnostics);
+            Add(name + ".Models.g.cs", dtos.Source);
+
             var literal = SymbolDisplay.FormatLiteral(definition.Name, quote: true);
             _ = counts.Append("        (").Append(literal).Append(", ").Append(definition.Operations.Count);
             _ = counts.Append("),\n");
@@ -238,6 +240,14 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         if (hosting is "Standalone" or "Container")
         {
             Add("UnderstudyEntryPoint.g.cs", EntryPoint(hosting == "Container", types, ports));
+        }
+
+        void Forward(ApiDefinition definition, IEnumerable<ApiDiagnostic> diagnostics)
+        {
+            foreach (var diagnostic in diagnostics.Distinct())
+            {
+                Report(_descriptors[diagnostic.Id], definition.Name, diagnostic.Pointer, diagnostic.Message);
+            }
         }
 
         void Report(DiagnosticDescriptor descriptor, params object[] arguments) =>

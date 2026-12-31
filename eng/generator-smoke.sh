@@ -33,7 +33,9 @@ echo '<Project />' > Directory.Build.targets
 echo '<Project />' > Directory.Packages.props
 cat > consumer.csproj <<'XML'
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings>
+    <!-- The generated DTOs must not need reflection. -->
+    <IsAotCompatible>true</IsAotCompatible><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
     <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
     <UnderstudySpec Include="small.yaml;large.yaml" />
