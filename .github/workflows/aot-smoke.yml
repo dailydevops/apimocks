@@ -1,0 +1,30 @@
+name: AOT Smoke Test
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/aot-smoke.yml'
+      - 'eng/aot-smoke.sh'
+      - 'global.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: AOT container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.x
+            11.x
+      - run: |
+          echo "$ImageOS $ImageVersion, $(nproc) threads, .NET SDK $(dotnet --version), $(docker --version)"
+          eng/aot-smoke.sh --container
