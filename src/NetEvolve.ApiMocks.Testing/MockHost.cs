@@ -26,7 +26,7 @@ public sealed class MockHost : IAsyncDisposable
         string? scenario = null,
         CancellationToken cancellationToken = default
     )
-        where TMock : IApiMocksMock
+        where TMock : IApiMock
     {
         cancellationToken.ThrowIfCancellationRequested();
 

@@ -63,16 +63,16 @@ internal sealed partial class ResponseEmitter
         }
 
         var mock =
-            $"    public sealed class {name}Mock : {Runtime}IApiMocksMock\n    {{\n"
+            $"    public sealed class {name}Mock : {Runtime}IApiMock\n    {{\n"
             + $"        private {name}Mock()\n        {{\n        }}\n\n"
             + $"        static global::System.Collections.Generic.IReadOnlyList<{Runtime}MockOperation> "
-            + $"{Runtime}IApiMocksMock.Operations =>\n            Definition.Operations;\n\n"
+            + $"{Runtime}IApiMock.Operations =>\n            Definition.Operations;\n\n"
             + $"        static global::System.Collections.Generic.IEnumerable<{Runtime}MockScenario> "
-            + $"{Runtime}IApiMocksMock.CreateScenarios() =>\n            global::ApiMocksScenarios.Create();\n\n"
+            + $"{Runtime}IApiMock.CreateScenarios() =>\n            global::ApiMocksScenarios.Create();\n\n"
             + $"        static global::System.Collections.Generic.IEnumerable<{Runtime}MockBehaviorRegistration> "
-            + $"{Runtime}IApiMocksMock.CreateBehaviors() =>\n            global::ApiMocksBehaviors.Create();\n\n"
+            + $"{Runtime}IApiMock.CreateBehaviors() =>\n            global::ApiMocksBehaviors.Create();\n\n"
             + $"        static global::System.Collections.Generic.IReadOnlyList<{Runtime}MockOperation> "
-            + $"{Runtime}IApiMocksMock.ProjectOperations =>\n            global::ApiMocksBehaviors.Operations();\n"
+            + $"{Runtime}IApiMock.ProjectOperations =>\n            global::ApiMocksBehaviors.Operations();\n"
             + "    }\n\n";
 
         return $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"

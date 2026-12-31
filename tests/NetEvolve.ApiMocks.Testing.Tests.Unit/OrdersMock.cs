@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using NetEvolve.ApiMocks.Runtime;
 
-public sealed class OrdersMock : IApiMocksMock
+public sealed class OrdersMock : IApiMock
 {
     public static IReadOnlyList<MockOperation> Operations =>
         [
