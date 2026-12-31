@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Description>dotnet new template of NetEvolve.Understudy: a container mock built from OpenAPI definitions.</Description>
+    <PackageType>Template</PackageType>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- A symbol package would be empty and fail with NU5017. -->
+    <IncludeSymbols>false</IncludeSymbols>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <!-- Keeps the .template.config folder in the package. -->
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackTemplateProject</TargetsForTfmSpecificContentInPackage>
+    <!-- There is no lib/ folder by design. -->
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The content is a project of its own, it is not compiled here. -->
+    <Compile Remove="content\**" />
+    <None Remove="content\**" />
+    <None Include="content\**" Exclude="content\**\bin\**;content\**\obj\**;content\**\*.csproj" Pack="true" PackagePath="content" />
+  </ItemGroup>
+  <!-- The template references the packages of the same version as the template package. -->
+  <Target Name="PackTemplateProject">
+    <PropertyGroup>
+      <_TemplateProject>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/content/Understudy/MockProject.csproj').Replace('UNDERSTUDY_VERSION', '$(PackageVersion)'))</_TemplateProject>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)MockProject.csproj" Lines="$([MSBuild]::Escape($(_TemplateProject)))" Overwrite="true" />
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(IntermediateOutputPath)MockProject.csproj" PackagePath="content/Understudy" />
+    </ItemGroup>
+  </Target>
+</Project>
