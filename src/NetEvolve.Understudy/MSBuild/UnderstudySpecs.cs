@@ -60,6 +60,8 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
     [Output]
     public bool Warned { get; set; }
 
+    private Type? _loader;
+
     private string Folder => Path.Combine(ProjectDirectory, "specs");
 
     private string LockPath => Path.Combine(Folder, "understudy.lock.json");
@@ -379,10 +381,8 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
 
         // The loader is internal to the generator, which ships in this package. Reading with another parser would
         // accept or reject other definitions than the build does.
-        var loader = Assembly
-            .LoadFrom(Path.Combine(GeneratorFolder, "NetEvolve.Understudy.dll"))
-            .GetType("NetEvolve.Understudy.OpenApiLoader", throwOnError: true)!;
-        var definition = loader.GetMethod("Load")!.Invoke(null, new object[] { "definition" + extension, text })!;
+        _loader ??= LoadGenerator().GetType("NetEvolve.Understudy.OpenApiLoader", throwOnError: true)!;
+        var definition = _loader.GetMethod("Load")!.Invoke(null, new object[] { "definition" + extension, text })!;
         var type = definition.GetType();
 
         if (!(bool)type.GetProperty("HasErrors")!.GetValue(definition)!)
@@ -395,6 +395,33 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
         throw new InvalidOperationException(
             "the response is not a usable OpenAPI definition: " + string.Join("; ", found.Take(3))
         );
+    }
+
+    /// <summary>
+    /// Loads the generator and its parser into a load context of their own. The MSBuild process may hold other
+    /// versions of them, and its handler for references of inline tasks would load the parser twice.
+    /// </summary>
+    private Assembly LoadGenerator()
+    {
+        var folder = Path.GetFullPath(GeneratorFolder);
+        // netstandard2.0 does not know the type, and .NET Framework (Visual Studio) does not have it.
+        var type = Type.GetType("System.Runtime.Loader.AssemblyLoadContext, System.Runtime.Loader");
+        Func<string, Assembly> load = Assembly.LoadFrom;
+
+        if (type is not null)
+        {
+            var context = Activator.CreateInstance(type, "NetEvolve.Understudy", false);
+            var method = type.GetMethod("LoadFromAssemblyPath")!;
+            load = (Func<string, Assembly>)Delegate.CreateDelegate(typeof(Func<string, Assembly>), context, method);
+        }
+
+        // Dependencies first: what the context already has wins over the process.
+        foreach (var name in new[] { "SharpYaml", "Microsoft.OpenApi", "Microsoft.OpenApi.YamlReader" })
+        {
+            _ = load(Path.Combine(folder, name + ".dll"));
+        }
+
+        return load(Path.Combine(folder, "NetEvolve.Understudy.dll"));
     }
 
     private JsonObject ReadLock()

@@ -141,6 +141,43 @@ public sealed class UnderstudySpecsTests : IAsyncDisposable
         _ = await Assert.That(update.Log.Errors).IsEqualTo("");
     }
 
+    /// <summary>
+    /// This process has the parser loaded, like an MSBuild node may have any version of it. The task has to use the
+    /// one of its own package.
+    /// </summary>
+    [Test]
+    public async Task Parser_of_the_package_is_used_even_if_one_is_already_loaded()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_project, "analyzers")).FullName;
+
+        foreach (
+            var file in new[]
+            {
+                "NetEvolve.Understudy",
+                "Microsoft.OpenApi",
+                "Microsoft.OpenApi.YamlReader",
+                "SharpYaml",
+            }
+        )
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, file + ".dll"), Path.Combine(folder, file + ".dll"));
+        }
+
+        Serve(context => context.Response.WriteAsync(Yaml));
+
+        var update = Run(update: true, configure: task => task.GeneratorFolder = folder);
+        var loaded = AppDomain
+            .CurrentDomain.GetAssemblies()
+            .Where(assembly => !assembly.IsDynamic && assembly.Location.StartsWith(folder, StringComparison.Ordinal))
+            .Select(assembly => assembly.GetName().Name)
+            .Order(StringComparer.Ordinal);
+
+        _ = await Assert.That(update.Log.Errors).IsEqualTo("");
+        _ = await Assert
+            .That(string.Join(",", loaded))
+            .IsEqualTo("Microsoft.OpenApi,Microsoft.OpenApi.YamlReader,NetEvolve.Understudy,SharpYaml");
+    }
+
     [Test]
     public async Task Unchanged_content_leaves_the_copy_untouched()
     {
