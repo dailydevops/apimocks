@@ -17,10 +17,6 @@
        dotnet build -t:UpdateUnderstudySpecs [-p:Spec=Name] -->
   <UsingTask TaskName="NetEvolve.Understudy.UnderstudySpecs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>
-      <!-- The assemblies of the generator, so that both read definitions with the same parser. -->
-      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Microsoft.OpenApi.dll" />
-      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Microsoft.OpenApi.YamlReader.dll" />
-      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/SharpYaml.dll" />
       <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Memory.dll" />
       <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Text.Json.dll" />
       <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)UnderstudySpecs.cs" />
@@ -65,7 +61,12 @@
     Inputs="$(MSBuildAllProjects);$(IntermediateOutputPath)understudy.specs.state;@(_UnderstudySpecCopy);$(MSBuildProjectDirectory)/specs/understudy.lock.json"
     Outputs="$(IntermediateOutputPath)understudy.specs.verified"
   >
-    <NetEvolve.Understudy.UnderstudySpecs Condition="'@(_UnderstudyUrlSpec)' != ''" ProjectDirectory="$(MSBuildProjectDirectory)" Specs="@(_UnderstudyUrlSpec)">
+    <NetEvolve.Understudy.UnderstudySpecs
+      Condition="'@(_UnderstudyUrlSpec)' != ''"
+      ProjectDirectory="$(MSBuildProjectDirectory)"
+      Specs="@(_UnderstudyUrlSpec)"
+      GeneratorFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
+    >
       <Output TaskParameter="Warned" PropertyName="_UnderstudySpecWarned" />
     </NetEvolve.Understudy.UnderstudySpecs>
     <!-- Without the stamp the next build checks again, so that a warning does not disappear. -->
@@ -77,7 +78,7 @@
       ProjectDirectory="$(MSBuildProjectDirectory)"
       Specs="@(_UnderstudyUrlSpec)"
       Update="true"
-      ParserFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
+      GeneratorFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
       Only="$(Spec)"
     />
   </Target>

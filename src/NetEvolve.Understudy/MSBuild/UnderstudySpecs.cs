@@ -6,6 +6,7 @@ namespace NetEvolve.Understudy;
 #pragma warning disable CA1307, CA1835, CA1850, CA1865, CA1872, CA2016
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -20,9 +21,6 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Build.Framework;
-using Microsoft.OpenApi;
-using Microsoft.OpenApi.Reader;
-using Microsoft.OpenApi.YamlReader;
 
 /// <summary>
 /// Loads the definitions given as URL into <c>specs/</c> (<see cref="Update"/>) or, without any network access,
@@ -49,8 +47,9 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
     /// <summary>Restricts an update to the definition with this name.</summary>
     public string Only { get; set; } = "";
 
-    /// <summary>Folder of the parser assemblies, which MSBuild does not search by itself.</summary>
-    public string ParserFolder { get; set; } = "";
+    /// <summary>Folder of the generator, its loader decides whether a response is a definition.</summary>
+    [Required]
+    public string GeneratorFolder { get; set; } = "";
 
     public long MaxBytes { get; set; } = 50 * 1024 * 1024;
 
@@ -122,8 +121,6 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
             }
             else
             {
-                LoadParser();
-
                 foreach (var (name, url, address) in definitions)
                 {
                     if (Only.Length == 0 || string.Equals(Only, name, StringComparison.OrdinalIgnoreCase))
@@ -135,19 +132,6 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
         }
 
         return !Log.HasLoggedErrors;
-    }
-
-    private void LoadParser()
-    {
-        if (ParserFolder.Length == 0)
-        {
-            return;
-        }
-
-        foreach (var assembly in new[] { "SharpYaml", "Microsoft.OpenApi", "Microsoft.OpenApi.YamlReader" })
-        {
-            _ = Assembly.LoadFrom(Path.Combine(ParserFolder, assembly + ".dll"));
-        }
     }
 
     /// <summary>Why a URL must not be requested, or <see langword="null"/>. The text never repeats the URL.</summary>
@@ -344,31 +328,30 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
         throw new InvalidOperationException("more than " + MaxRedirects + " redirects.");
     }
 
-    /// <summary>Returns the file extension of a valid definition.</summary>
-    private static string Validate(byte[] content)
+    /// <summary>Returns the file extension of a definition which the generator can read.</summary>
+    private string Validate(byte[] content)
     {
         var text = Encoding.UTF8.GetString(content).TrimStart('\uFEFF');
-        var format = text.TrimStart().StartsWith("{", StringComparison.Ordinal) ? "json" : "yaml";
-        var settings = new OpenApiReaderSettings { LoadExternalRefs = false };
-        settings.AddYamlReader();
+        var extension = text.TrimStart().StartsWith("{", StringComparison.Ordinal) ? ".json" : ".yaml";
 
-        bool valid;
+        // The loader is internal to the generator, which ships in this package. Reading with another parser would
+        // accept or reject other definitions than the build does.
+        var loader = Assembly
+            .LoadFrom(Path.Combine(GeneratorFolder, "NetEvolve.Understudy.dll"))
+            .GetType("NetEvolve.Understudy.OpenApiLoader", throwOnError: true)!;
+        var definition = loader.GetMethod("Load")!.Invoke(null, new object[] { "definition" + extension, text })!;
+        var type = definition.GetType();
 
-        try
+        if (!(bool)type.GetProperty("HasErrors")!.GetValue(definition)!)
         {
-            var (document, result) = OpenApiDocument.Parse(text, format, settings);
-            valid = document?.Paths is { Count: > 0 } && result?.Errors.Count == 0;
-        }
-#pragma warning disable CA1031 // The parser throws various exceptions for broken input.
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-            valid = false;
+            return extension;
         }
 
-        return valid
-            ? "." + format
-            : throw new InvalidOperationException("the response is not a valid OpenAPI definition with paths.");
+        var found = ((IEnumerable)type.GetProperty("Diagnostics")!.GetValue(definition)!).Cast<object>();
+
+        throw new InvalidOperationException(
+            "the response is not a usable OpenAPI definition: " + string.Join("; ", found.Take(3))
+        );
     }
 
     private JsonObject ReadLock()

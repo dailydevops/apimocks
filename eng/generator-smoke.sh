@@ -181,7 +181,7 @@ echo "== Spec by URL"
 mkdir -p "$work/url" "$work/remote/yaml"
 cp "$work"/consumer/{global.json,nuget.config,Directory.*.props,Directory.Build.targets} "$work/url"
 cat > "$work/remote/openapi.json" <<'JSON'
-{"openapi":"3.0.3","info":{"title":"Payments","version":"1"},"paths":{"/payments":{"get":{"responses":{"200":{"description":"ok"}}}}}}
+{"swagger":"2.0","info":{"title":"Payments","version":"1"},"host":"api.example.com","paths":{"/payments":{"get":{"responses":{"200":{"description":"ok"}}}}}}
 JSON
 cp "$work/mock/orders.yaml" "$work/remote/yaml/orders.yaml"
 python="$(command -v python || command -v python3)"

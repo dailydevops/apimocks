@@ -74,6 +74,7 @@ public sealed class UnderstudySpecsTests : IAsyncDisposable
             ProjectDirectory = _project,
             Specs = [item],
             Update = update,
+            GeneratorFolder = AppContext.BaseDirectory,
         };
         configure?.Invoke(task);
 
@@ -125,9 +126,17 @@ public sealed class UnderstudySpecsTests : IAsyncDisposable
     }
 
     [Test]
-    public async Task Parser_is_loaded_from_the_given_folder()
+    [Arguments(
+        """{"swagger":"2.0","info":{"title":"T","version":"1"},"host":"api.example.com","paths":{"/a":{"get":{"responses":{"200":{"description":"ok"}}}}}}"""
+    )]
+    [Arguments(
+        """{"openapi":"3.1.0","info":{"title":"T","version":"1"},"paths":{"/a":{"get":{"responses":{"200":{"description":"ok"}}}}}}"""
+    )]
+    public async Task Every_version_the_generator_reads_is_accepted(string definition)
     {
-        var update = Run(update: true, configure: task => task.ParserFolder = AppContext.BaseDirectory);
+        Serve(context => context.Response.WriteAsync(definition));
+
+        var update = Run(update: true);
 
         _ = await Assert.That(update.Log.Errors).IsEqualTo("");
     }
