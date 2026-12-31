@@ -302,7 +302,8 @@ public sealed class PositiveIds : IOrdersBehavior, IPaymentsBehavior
 }
 ```
 
-`Get`, `Post`, `Put`, `Patch` and `Delete` limit a rule to one HTTP method. The filter sees `Operation`, `Method` (upper case), `Path` (as in the definition, with
+`Get`, `Post`, `Put`, `Patch`, `Delete`, `Head`, `Options`, `Trace` and `Query` limit a rule to one HTTP method,
+`Method("LINK")` to any other one, such as those of `additionalOperations`. The filter sees `Operation`, `Method` (upper case), `Path` (as in the definition, with
 base path), `Name` and `Location` of each parameter:
 
 ```csharp

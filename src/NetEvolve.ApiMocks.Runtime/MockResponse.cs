@@ -63,6 +63,12 @@ public static class MockResponse
         context.Response.ContentType = contentType;
         context.Response.ContentLength = body.Length;
 
+        // A response to HEAD names the length of the body, which it does not have.
+        if (HttpMethods.IsHead(context.Request.Method))
+        {
+            return Task.CompletedTask;
+        }
+
         return context.Response.Body.WriteAsync(body, context.RequestAborted).AsTask();
     }
 

@@ -2,6 +2,7 @@ namespace NetEvolve.ApiMocks.Runtime;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 /// <summary>The rules of one behavior.</summary>
 public sealed class MockBehaviorBuilder
@@ -26,6 +27,38 @@ public sealed class MockBehaviorBuilder
 
     /// <summary>Rules for operations with DELETE only.</summary>
     public MockMethodRules Delete => new(this, "DELETE");
+
+    /// <summary>Rules for operations with HEAD only.</summary>
+    public MockMethodRules Head => new(this, "HEAD");
+
+    /// <summary>Rules for operations with OPTIONS only.</summary>
+    public MockMethodRules Options => new(this, "OPTIONS");
+
+    /// <summary>Rules for operations with TRACE only.</summary>
+    public MockMethodRules Trace => new(this, "TRACE");
+
+    /// <summary>Rules for operations with QUERY only.</summary>
+    public MockMethodRules Query => new(this, "QUERY");
+
+    /// <summary>Rules for operations with another method only, such as LINK.</summary>
+    /// <param name="name">Name of the method, in any case.</param>
+    /// <returns>The rules of this method.</returns>
+    /// <exception cref="InvalidOperationException">The name is no HTTP method.</exception>
+    public MockMethodRules Method(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        // The characters of an HTTP token.
+        if (
+            name.Length == 0
+            || !name.All(c => char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c, StringComparison.Ordinal))
+        )
+        {
+            throw new InvalidOperationException($"Behavior '{_behavior}': '{name}' is no HTTP method.");
+        }
+
+        return new(this, name.ToUpperInvariant());
+    }
 
     /// <summary>A rule for the values of all matching parameters, for lists of every item.</summary>
     /// <typeparam name="T">
