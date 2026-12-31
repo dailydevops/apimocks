@@ -104,6 +104,16 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    private static readonly DiagnosticDescriptor _conflict = new(
+        "UST0010",
+        "Route conflict",
+        "'{0}' ({1}) at {2} and '{3}' ({4}) at {5} both answer {6} requests on port {7}; "
+            + "set another 'Port' on one UnderstudySpec item",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     private static readonly Dictionary<string, DiagnosticDescriptor> _descriptors = new[]
     {
         _invalid,
@@ -179,6 +189,8 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         var types = new List<string>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ports = new SortedSet<int>();
+        var mocked = new List<(ApiDefinition Definition, string Name, int Port)>();
+        var routes = new List<(int Definition, int Port, ApiRoute Route)>();
 
         foreach (var (definition, name, portText) in definitions)
         {
@@ -223,6 +235,8 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
 
             var responses = ResponseEmitter.Emit(definition, space, dtos.Roots);
             Forward(definition, responses.Diagnostics);
+            routes.AddRange(responses.Routes.Select(route => (mocked.Count, port, route)));
+            mocked.Add((definition, name, port));
             _ = namespaces
                 .Append("\nnamespace ")
                 .Append(space)
@@ -235,6 +249,23 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             var literal = SymbolDisplay.FormatLiteral(definition.Name, quote: true);
             _ = counts.Append("        (").Append(literal).Append(", ").Append(definition.Operations.Count);
             _ = counts.Append("),\n");
+        }
+
+        foreach (var (second, route, first, otherRoute) in RouteConflicts.Find(routes))
+        {
+            var (definition, name, port) = mocked[second];
+            var (other, otherName, _) = mocked[first];
+            Report(
+                _conflict,
+                definition.Name,
+                name,
+                route.Pointer,
+                other.Name,
+                otherName,
+                otherRoute.Pointer,
+                route.Method,
+                port
+            );
         }
 
         if (definitions.Length > 0)

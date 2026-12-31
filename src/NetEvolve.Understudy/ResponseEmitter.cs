@@ -14,8 +14,13 @@ using Microsoft.CodeAnalysis.CSharp;
 /// Members of the class <c>Definition</c>: <c>Operations</c>, one method <c>Operation{index}</c> per mapped operation
 /// with the index in <see cref="ApiDefinition.Operations"/>, the checked parameters and the response bodies.
 /// </param>
+/// <param name="Routes">The mocked operations.</param>
 /// <param name="Diagnostics">Operations, media types and values which could not be generated as described.</param>
-internal sealed record ResponseResult(string Source, IReadOnlyList<ApiDiagnostic> Diagnostics);
+internal sealed record ResponseResult(
+    string Source,
+    IReadOnlyList<ApiRoute> Routes,
+    IReadOnlyList<ApiDiagnostic> Diagnostics
+);
 
 /// <summary>
 /// Generates the routes of one definition, the checks of their requests and the response each of them sends without a
@@ -37,8 +42,8 @@ internal sealed class ResponseEmitter
     private const string TokenPattern = @"[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 
     private static readonly Regex _mediaType = new(
-        $@"\A{TokenPattern}/{TokenPattern}(?:[ \t]*;[ \t]*{TokenPattern}="
-            + $@"(?:{TokenPattern}|""(?:[ !#-\[\]-~]|\\[ -~])*""))*[ \t]*\z",
+        $@"\A{TokenPattern}/{TokenPattern}(?:[ \t]*;[ \t]*(?<name>{TokenPattern})="
+            + $@"(?<value>{TokenPattern}|""(?:[ !#-\[\]-~]|\\[ -~])*""))*[ \t]*\z",
         RegexOptions.CultureInvariant
     );
 
@@ -81,6 +86,7 @@ internal sealed class ResponseEmitter
     {
         var operations = new StringBuilder();
         var members = new StringBuilder();
+        var mocked = new List<ApiRoute>();
         var routes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (var index = 0; index < definition.Operations.Count; index++)
@@ -117,6 +123,7 @@ internal sealed class ResponseEmitter
 
             var number = index.ToString(CultureInfo.InvariantCulture);
             var (status, contentType, body) = Response(operation, pointer);
+            mocked.Add(new(operation.Method, route, pointer));
 
             _ = operations.Append(
                 $"            new {Runtime}MockOperation(Port, {Literal(operation.Method)}, {Literal(route)}, "
@@ -149,7 +156,7 @@ internal sealed class ResponseEmitter
             $"        public static readonly {Runtime}MockOperation[] Operations =\n"
             + $"            new {Runtime}MockOperation[]\n        {{\n{operations}        }};\n{members}";
 
-        return new(source, _diagnostics);
+        return new(source, mocked, _diagnostics);
     }
 
     /// <summary>The last two arguments of <c>MockRequest.AcceptAsync</c>.</summary>
@@ -404,11 +411,6 @@ internal sealed class ResponseEmitter
             };
         }
 
-        if (rank == 1 && type.IndexOf("charset=", StringComparison.OrdinalIgnoreCase) < 0)
-        {
-            type += "; charset=utf-8";
-        }
-
         var body = Body(content, rank == 0, pointer + Escape(content.ContentType));
 
         // Text and binary bodies are written as strings in the definition, not as JSON.
@@ -417,7 +419,42 @@ internal sealed class ResponseEmitter
             body = JsonNode.Parse(body)!.GetValue<string>();
         }
 
+        type = Charset(type, body, rank == 1, pointer + Escape(content.ContentType));
+
         return (status, type, body);
+    }
+
+    /// <summary>The body is sent as UTF-8, so the declared charset has to say so.</summary>
+    private string Charset(string type, string body, bool isText, string pointer)
+    {
+        // The match covers all parameters, so that "charset=" inside a quoted value is not taken for one.
+        var parameters = _mediaType.Match(type);
+        var names = parameters.Groups["name"].Captures;
+        var values = parameters.Groups["value"].Captures;
+        var declared = false;
+
+        // Backwards, so that replacing a value keeps the positions of the others.
+        for (var index = names.Count - 1; index >= 0; index--)
+        {
+            if (!names[index].Value.Equals("charset", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            declared = true;
+            var value = values[index].Value.Trim('"');
+
+            if (
+                !value.Equals("utf-8", StringComparison.OrdinalIgnoreCase)
+                && !(value.Equals("us-ascii", StringComparison.OrdinalIgnoreCase) && body.All(static c => c < 128))
+            )
+            {
+                type = type.Remove(values[index].Index, values[index].Length).Insert(values[index].Index, "utf-8");
+                Unsupported(pointer, $"the body is sent as UTF-8, the charset {value} is replaced");
+            }
+        }
+
+        return isText && !declared ? type + "; charset=utf-8" : type;
     }
 
 #pragma warning disable CA1308 // Media types are case-insensitive and usually written in lower case.

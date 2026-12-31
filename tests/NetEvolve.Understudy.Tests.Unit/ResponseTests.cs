@@ -305,6 +305,39 @@ public class ResponseTests
     }
 
     [Test]
+    [Arguments("text/plain; charset=UTF-8", "Grüße", "text/plain; charset=UTF-8")]
+    [Arguments("text/plain; charset=\\\"utf-8\\\"", "Grüße", "text/plain; charset=\"utf-8\"")]
+    [Arguments("text/plain; charset=us-ascii", "plain", "text/plain; charset=us-ascii")]
+    [Arguments("text/plain; a=\\\"charset=x\\\"", "x", "text/plain; a=\"charset=x\"; charset=utf-8")]
+    public async Task Charset_which_agrees_with_the_body_is_kept(string mediaType, string example, string contentType)
+    {
+        var (operations, diagnostics) = Compile(Body($"'example': '{example}'", mediaType));
+
+        _ = await Assert.That(await Send(operations, "/a")).IsEqualTo(new Answer(200, contentType, example));
+        _ = await Assert.That(diagnostics).IsEqualTo("");
+    }
+
+    [Test]
+    [Arguments("text/plain; charset=iso-8859-1", "Grüße", "text/plain; charset=utf-8")]
+    [Arguments("text/plain; charset=us-ascii", "Grüße", "text/plain; charset=utf-8")]
+    [Arguments("text/csv;Charset=\\\"utf-16\\\"; header=present", "a", "text/csv;Charset=utf-8; header=present")]
+    [Arguments("application/json; charset=utf-16", "x", "application/json; charset=utf-8")]
+    public async Task Other_charset_is_replaced_by_utf8_with_a_warning(
+        string mediaType,
+        string example,
+        string contentType
+    )
+    {
+        var (operations, diagnostics) = Compile(Body($"'example': '{example}'", mediaType));
+
+        var answer = await Send(operations, "/a");
+
+        _ = await Assert.That(answer.ContentType).IsEqualTo(contentType);
+        _ = await Assert.That(answer.Body).Contains(example!);
+        _ = await Assert.That(diagnostics).Contains("UST0003");
+    }
+
+    [Test]
     public async Task Json_is_preferred_over_other_media_types()
     {
         var (operations, _) = Compile(

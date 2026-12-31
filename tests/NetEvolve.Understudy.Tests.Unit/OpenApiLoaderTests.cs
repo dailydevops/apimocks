@@ -121,8 +121,30 @@ public class OpenApiLoaderTests
         "'servers': [ { 'url': 'https://{host}/{v}', 'variables': { 'host': { 'default': 'a' }, 'v': { 'default': 'v3' } } } ],",
         "/v3"
     )]
-    public async Task Base_path_comes_from_the_first_server(string servers, string expected) =>
-        _ = await Assert.That(Specs.Load("", extra: servers).BasePath).IsEqualTo(expected);
+    [Arguments("'servers': [ { 'url': './v1' } ],", "/v1")]
+    [Arguments("'servers': [ { 'url': '.' } ],", "")]
+    [Arguments("'servers': [ { 'url': 'api/./v1/' } ],", "/api/v1")]
+    [Arguments("'servers': [ { 'url': '/api/old/../v1' } ],", "/api/v1")]
+    [Arguments("'servers': [ { 'url': 'https://api.example.invalid/shop/./v1' } ],", "/shop/v1")]
+    public async Task Base_path_comes_from_the_first_server(string servers, string expected)
+    {
+        var definition = Specs.Load("", extra: servers);
+
+        _ = await Assert.That(definition.BasePath).IsEqualTo(expected);
+        _ = await Assert.That(definition.Diagnostics.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("../v1")]
+    [Arguments("/a/../../v1")]
+    public async Task Server_url_above_the_root_is_resolved_from_the_root_with_a_warning(string server)
+    {
+        var definition = Specs.Load("", extra: $"'servers': [ {{ 'url': '{server}' }} ],");
+
+        _ = await Assert.That(definition.BasePath).IsEqualTo("/v1");
+        var diagnostic = definition.Diagnostics.Single();
+        _ = await Assert.That($"{diagnostic.Id} {diagnostic.Pointer}").IsEqualTo("UST0003 #/servers/0/url");
+    }
 
     [Test]
     public async Task Yaml_is_read_into_the_same_model()

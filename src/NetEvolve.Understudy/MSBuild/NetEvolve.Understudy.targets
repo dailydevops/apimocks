@@ -10,7 +10,7 @@
 
   <ItemGroup Condition="'$(MockHosting)' == 'Container'">
     <ContainerPort Include="8080" Type="tcp" />
-    <ContainerPort Include="@(UnderstudySpec->'%(Port)')" Exclude="8080" Type="tcp" />
+    <ContainerPort Include="@(UnderstudySpec->'%(Port)'->Distinct())" Exclude="8080" Type="tcp" />
   </ItemGroup>
 
   <!-- PublishAot set here would be too late for restore, so the settings stay in the project and are only checked. -->
