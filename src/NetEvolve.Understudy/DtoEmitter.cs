@@ -348,7 +348,7 @@ internal sealed class DtoEmitter
                             var list = new {{type}}();
                             while (reader.Read() && reader.TokenType != {{Token}}EndArray)
                             {
-                                list.Add(R{{element}}(ref reader, path + "[" + list.Count + "]"));
+                                list.Add(R{{element}}(ref reader, _Item(path, list.Count)));
                             }
 
                             return list;
@@ -393,7 +393,7 @@ internal sealed class DtoEmitter
                             {
                                 var name = _Text(ref reader, path);
                                 reader.Read();
-                                map[name] = R{{element}}(ref reader, path + "." + name);
+                                map[name] = R{{element}}(ref reader, _Member(path, name));
                             }
 
                             return map;
@@ -705,7 +705,7 @@ internal sealed class DtoEmitter
             {{locals}}            while (reader.Read() && reader.TokenType == {{Token}}PropertyName)
                         {
                             var name = _Text(ref reader, path);
-                            var member = path + "." + name;
+                            var member = _Member(path, name);
                             reader.Read();
                             switch (name)
                             {
@@ -808,7 +808,13 @@ internal sealed class DtoEmitter
                     reader.Read();
                 }
 
-                private static global::System.Text.Json.JsonException _Error(string path, string expected) =>
+                // Names come from the client and paths grow with every level, so both stay short.
+            private static string _Member(string path, string name) =>
+                path.Length > 256 ? path : path + "." + (name.Length > 64 ? name.Substring(0, 64) : name);
+
+            private static string _Item(string path, int index) => path.Length > 256 ? path : path + "[" + index + "]";
+
+            private static global::System.Text.Json.JsonException _Error(string path, string expected) =>
                     new global::System.Text.Json.JsonException(path + ": expected " + expected);
 
                 private static global::System.Text.Json.JsonException _Missing(string path, string name) =>

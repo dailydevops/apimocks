@@ -174,6 +174,8 @@ Unknown scenarios abort the start. By header they result in 400 with the list of
 
 - Undefined route: 404. Undefined method: 405. The header `X-Mock-Error` shows that the mock and not the scenario answered.
 - Invalid JSON, wrong type or missing required field: 400 with a reason.
+- Checked are the JSON body and the path, query and header parameters. Bodies of other content types such as forms and multipart are accepted unchecked. Cookies are not checked.
+- A body above 1 MiB: 413.
 - Further constraints such as `maxLength` or `pattern` follow after v1.
 - `GET /_mock/health` and `GET /_mock/scenarios` are reserved. The chiseled image has no shell, so health checks must come from outside over HTTP.
 

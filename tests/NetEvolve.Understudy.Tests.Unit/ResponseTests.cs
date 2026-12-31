@@ -16,7 +16,7 @@ public class ResponseTests
 {
     private sealed record Answer(int Status, string? ContentType, string Body);
 
-    private static (MockOperation[] Operations, string Diagnostics) Compile(
+    internal static (MockOperation[] Operations, string Diagnostics) Compile(
         string paths,
         string? schemas = null,
         string extra = ""

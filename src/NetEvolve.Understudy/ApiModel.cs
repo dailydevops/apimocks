@@ -92,7 +92,19 @@ internal enum ApiParameterLocation
     Cookie,
 }
 
-internal sealed record ApiParameter(string Name, ApiParameterLocation In, bool Required, ApiSchema? Schema);
+/// <summary>One parameter of an operation.</summary>
+/// <param name="Name">Name as written in the definition.</param>
+/// <param name="In">Part of the request.</param>
+/// <param name="Required">Whether a request needs it.</param>
+/// <param name="Schema">Schema of the value.</param>
+/// <param name="IsDefaultStyle">Whether <c>style</c> and <c>explode</c> have the defaults of the location.</param>
+internal sealed record ApiParameter(
+    string Name,
+    ApiParameterLocation In,
+    bool Required,
+    ApiSchema? Schema,
+    bool IsDefaultStyle = true
+);
 
 internal sealed record ApiRequestBody(bool Required, EquatableArray<ApiContent> Content);
 

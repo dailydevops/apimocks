@@ -92,6 +92,15 @@ paths:
                 properties:
                   id: { type: string, example: A-1 }
                   quantity: { type: integer, minimum: 1 }
+  /orders:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [id], properties: { id: { type: string } } }
+      responses:
+        '201': { description: created }
 YAML
 cp small.yaml "$work/mock/payments.yaml"
 cp small.yaml "$work/consumer/absolute.yaml"
@@ -147,4 +156,7 @@ done
 response="$(curl -fsS -w ' %{http_code} %{content_type}' http://localhost:8080/orders/4711)"
 echo "$response"
 [[ "$response" == '{"id":"A-1","quantity":1} 200 application/json' ]]
+response="$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' -d '{}' http://localhost:8080/orders)"
+echo "$response"
+[[ "$response" == *'missing required property'*' 400' ]]
 kill "$mock"

@@ -12,12 +12,15 @@ using Microsoft.CodeAnalysis.CSharp;
 /// <summary>Generated handlers of one definition.</summary>
 /// <param name="Source">
 /// Members of the class <c>Definition</c>: <c>Operations</c>, one method <c>Operation{index}</c> per mapped operation
-/// with the index in <see cref="ApiDefinition.Operations"/>, and the response bodies.
+/// with the index in <see cref="ApiDefinition.Operations"/>, the checked parameters and the response bodies.
 /// </param>
 /// <param name="Diagnostics">Operations, media types and values which could not be generated as described.</param>
 internal sealed record ResponseResult(string Source, IReadOnlyList<ApiDiagnostic> Diagnostics);
 
-/// <summary>Generates the routes of one definition and the response each of them sends without a scenario.</summary>
+/// <summary>
+/// Generates the routes of one definition, the checks of their requests and the response each of them sends without a
+/// scenario.
+/// </summary>
 /// <remarks>
 /// Paths, media types and values of the definition are untrusted: they appear in the code solely as escaped literals,
 /// route patterns and media types are validated, and the size of generated values is bounded.
@@ -44,17 +47,35 @@ internal sealed class ResponseEmitter
     private readonly Dictionary<string, ApiSchema> _components;
     private readonly List<ApiDiagnostic> _diagnostics = [];
     private readonly HashSet<string> _path = new(StringComparer.Ordinal);
+    private readonly string _space;
+    private readonly IReadOnlyDictionary<(int Operation, string Part), DtoRoot> _roots;
     private int _budget;
     private int _depth;
 
-    private ResponseEmitter(ApiDefinition definition) =>
+    private ResponseEmitter(
+        ApiDefinition definition,
+        string space,
+        IReadOnlyDictionary<(int Operation, string Part), DtoRoot> roots
+    )
+    {
+        _space = space;
+        _roots = roots;
         _components = definition.Schemas.ToDictionary(
             static schema => schema.Name,
             static schema => schema.Schema,
             StringComparer.Ordinal
         );
+    }
 
-    public static ResponseResult Emit(ApiDefinition definition) => new ResponseEmitter(definition).Run(definition);
+    /// <summary>Generates the members of <c>Definition</c>.</summary>
+    /// <param name="definition">Definition without errors.</param>
+    /// <param name="space">Namespace of the definition.</param>
+    /// <param name="roots">Readers of the request bodies, see <see cref="DtoResult.Roots"/>.</param>
+    public static ResponseResult Emit(
+        ApiDefinition definition,
+        string space,
+        IReadOnlyDictionary<(int Operation, string Part), DtoRoot> roots
+    ) => new ResponseEmitter(definition, space, roots).Run(definition);
 
     private ResponseResult Run(ApiDefinition definition)
     {
@@ -101,12 +122,17 @@ internal sealed class ResponseEmitter
                 $"            new {Runtime}MockOperation(Port, {Literal(operation.Method)}, {Literal(route)}, "
                     + $"Operation{number}),\n"
             );
+            var (bodyRequired, readJson) = RequestBody(operation, index);
             _ = members.Append(
-                $"\n        private static global::System.Threading.Tasks.Task Operation{number}("
-                    + "global::Microsoft.AspNetCore.Http.HttpContext context) =>\n"
-                    + $"            {Runtime}MockResponse.WriteAsync(context, {status}, "
+                $"\n        private static readonly {Runtime}MockParameter[] Parameters{number} =\n"
+                    + $"            new {Runtime}MockParameter[] {{{Parameters(operation)} }};\n"
+                    + $"\n        private static async global::System.Threading.Tasks.Task Operation{number}("
+                    + "global::Microsoft.AspNetCore.Http.HttpContext context)\n        {\n"
+                    + $"            if (await {Runtime}MockRequest.AcceptAsync(\n"
+                    + $"                context, Parameters{number}, {bodyRequired}, {readJson}))\n            {{\n"
+                    + $"                await {Runtime}MockResponse.WriteAsync(context, {status}, "
                     + (contentType is null ? "null, default" : $"{Literal(contentType)}, Body{number}")
-                    + ");\n"
+                    + ");\n            }\n        }\n"
             );
 
             if (contentType is not null)
@@ -124,6 +150,132 @@ internal sealed class ResponseEmitter
             + $"            new {Runtime}MockOperation[]\n        {{\n{operations}        }};\n{members}";
 
         return new(source, _diagnostics);
+    }
+
+    /// <summary>The last two arguments of <c>MockRequest.AcceptAsync</c>.</summary>
+    private (string Required, string ReadJson) RequestBody(ApiOperation operation, int index)
+    {
+        if (operation.RequestBody is not { } body)
+        {
+            return ("false", "null");
+        }
+
+        var required = body.Required ? "true" : "false";
+
+        if (_roots.TryGetValue((index, "Request"), out var root))
+        {
+            return (required, $"static body => _ = global::{_space}.Json.Read{root.Name}(body)");
+        }
+
+        var isJson = body.Content.Any(static content =>
+            Essence(content.ContentType) is var type
+            && (type == "application/json" || type.EndsWith("+json", StringComparison.Ordinal))
+        );
+
+        return (required, isJson ? $"{Runtime}MockRequest.CheckJson" : "null");
+    }
+
+    /// <summary>
+    /// Elements of the checked parameters. Cookies, objects in the query and other serializations than the default are
+    /// not checked, the latter only for their presence.
+    /// </summary>
+    private string Parameters(ApiOperation operation)
+    {
+        var result = new StringBuilder();
+
+        foreach (var parameter in operation.Parameters)
+        {
+            // OpenAPI ignores these header parameters.
+            if (
+                parameter.In == ApiParameterLocation.Cookie
+                || (
+                    parameter.In == ApiParameterLocation.Header
+                    && (
+                        parameter.Name.Equals("Accept", StringComparison.OrdinalIgnoreCase)
+                        || parameter.Name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
+                        || parameter.Name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+                    )
+                )
+            )
+            {
+                continue;
+            }
+
+            var schema = parameter.Schema is null ? new() : Follow(parameter.Schema);
+            var isList = schema.Type == ApiType.Array;
+
+            // Objects and other styles spread over keys which do not have the name of the parameter.
+            if (
+                parameter.In == ApiParameterLocation.Query
+                && (
+                    !parameter.IsDefaultStyle
+                    || schema.Type == ApiType.Object
+                    || schema.Properties.Count > 0
+                    || schema.AdditionalProperties is not null
+                )
+            )
+            {
+                continue;
+            }
+
+            if (isList)
+            {
+                schema = schema.Items is null ? new() : Follow(schema.Items);
+            }
+
+            var kind = "Text";
+            var allowed = "null";
+
+            if (parameter.IsDefaultStyle)
+            {
+                kind = Kind(schema);
+                allowed = Allowed(schema);
+            }
+
+            if (!parameter.Required && kind == "Text" && allowed == "null")
+            {
+                continue;
+            }
+
+            _ = result.Append(
+                $" new {Runtime}MockParameter({Runtime}MockParameterLocation.{parameter.In}, "
+                    + $"{Literal(parameter.Name)}, {(parameter.Required ? "true" : "false")}, "
+                    + $"{Runtime}MockValueKind.{kind}, {(isList ? "true" : "false")}, {allowed}),"
+            );
+        }
+
+        return result.ToString();
+    }
+
+    private static string Kind(ApiSchema schema) =>
+        schema.Type switch
+        {
+            ApiType.Integer => schema.Format == "int32" ? "SmallWholeNumber" : "WholeNumber",
+            ApiType.Number => "Number",
+            ApiType.Boolean => "Boolean",
+            ApiType.String => schema.Format switch
+            {
+                "uuid" => "Uuid",
+                "date" => "Date",
+                "date-time" => "DateTime",
+                _ => "Text",
+            },
+            _ => "Text",
+        };
+
+    /// <summary>Values of string and integer enums, like the DTOs enforce them.</summary>
+    private static string Allowed(ApiSchema schema)
+    {
+        var values = schema
+            .Enum.Where(static json => json != "null")
+            .Select(static json =>
+                json.StartsWith("\"", StringComparison.Ordinal) ? JsonNode.Parse(json)!.GetValue<string>() : json
+            )
+            .ToList();
+
+        return values.Count == 0 || schema.Type is not (ApiType.String or ApiType.Integer or ApiType.Any)
+            ? "null"
+            : $"new string[] {{ {string.Join(", ", values.Select(Literal))} }}";
     }
 
     /// <summary>
