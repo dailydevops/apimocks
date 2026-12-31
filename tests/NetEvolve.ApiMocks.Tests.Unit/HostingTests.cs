@@ -71,6 +71,7 @@ public class HostingTests
             .Contains($"{prefix}\"https://{host}:8080\", {prefix}\"https://{host}:8081\"");
         _ = await Assert.That(run.Sources).DoesNotContain("http://");
         _ = await Assert.That(run.Sources).Contains("UseKestrelHttpsConfiguration(builder.WebHost)");
+        _ = await Assert.That(run.Sources).Contains("GetSection(\"Kestrel:Endpoints\")");
         _ = await Assert.That(run.Sources).Contains("Kestrel__Certificates__Default__Path");
         _ = await Assert.That(run.Sources).Contains("dotnet dev-certs https");
     }

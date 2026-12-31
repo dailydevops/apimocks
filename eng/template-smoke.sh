@@ -57,6 +57,11 @@ mkdir "$work/no-certificate"
 grep -q "dotnet dev-certs https" missing.log && grep -q 'Kestrel__Certificates__Default__Path' missing.log ||
   { echo 'no instruction for a missing certificate'; cat missing.log; exit 1; }
 
+# Endpoints from the configuration would replace the HTTPS addresses.
+! Kestrel__Endpoints__Http__Url=http://127.0.0.1:8081 timeout 30 "${binary[0]}" > endpoints.log 2>&1 ||
+  { echo 'the mock started with Kestrel:Endpoints'; exit 1; }
+grep -q "Kestrel:Endpoints:Http" endpoints.log || { echo 'the setting is not named'; cat endpoints.log; exit 1; }
+
 # A certificate for this run only, it is removed with the work folder. Nothing is installed or trusted.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/dev.key" -out "$work/dev.pem" -subj /CN=localhost \
   -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -addext 'basicConstraints=critical,CA:FALSE' 2>/dev/null

@@ -466,7 +466,14 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
     // The slim builder does not read certificates, neither the development certificate nor Kestrel:Certificates.
     private const string HttpsConfiguration =
         "        global::Microsoft.AspNetCore.Hosting.WebHostBuilderKestrelExtensions.UseKestrelHttpsConfiguration("
-        + "builder.WebHost);\n";
+        + "builder.WebHost);\n"
+        // Endpoints from the configuration replace the addresses of the mock, also with HTTP ones.
+        + "        foreach (var endpoint in builder.Configuration.GetSection(\"Kestrel:Endpoints\").GetChildren())\n"
+        + "        {\n"
+        + "            throw new global::System.InvalidOperationException(\n"
+        + "                \"The mock serves HTTPS only and does not accept endpoints from the configuration. \"\n"
+        + "                + \"Remove the settings below '\" + endpoint.Path + \"'.\");\n"
+        + "        }\n";
 
     // Without a certificate the start fails. The message of Kestrel does not know how a container gets one.
     private const string RunHttps =
