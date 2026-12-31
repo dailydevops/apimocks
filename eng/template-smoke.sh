@@ -10,13 +10,13 @@ mock=''
 trap '[[ -z "$mock" ]] || kill "$mock" 2>/dev/null || true; rm -rf "$work"' EXIT
 export NUGET_PACKAGES="$work/packages"
 
-for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime NetEvolve.Understudy.Templates; do
+for project in NetEvolve.ApiMocks NetEvolve.ApiMocks.Runtime NetEvolve.ApiMocks.Templates; do
   dotnet pack "$repository/src/$project" -c Release -o "$work/feed" -p:IsPackable=true -p:Version=0.0.0-smoke
 done
 
 # Its own hive, so that the templates of the machine stay as they are.
 hive=(--debug:custom-hive "$work/hive")
-dotnet new install "$work/feed/NetEvolve.Understudy.Templates.0.0.0-smoke.nupkg" "${hive[@]}"
+dotnet new install "$work/feed/NetEvolve.ApiMocks.Templates.0.0.0-smoke.nupkg" "${hive[@]}"
 
 # Outside of the repository, with a name which is neither a namespace nor an image repository.
 mkdir "$work/root"
@@ -31,7 +31,7 @@ cat > nuget.config <<XML
   <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
 </packageSources></configuration>
 XML
-dotnet new understudy -n My-Mock "${hive[@]}"
+dotnet new apimocks -n My-Mock "${hive[@]}"
 cd My-Mock
 
 for setting in '<MockHosting>Container<' '<MockHttps>true<' '<PublishAot>true<' '<InvariantGlobalization>true<' \

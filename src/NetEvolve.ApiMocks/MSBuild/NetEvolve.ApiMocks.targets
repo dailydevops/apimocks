@@ -1,0 +1,126 @@
+<Project>
+  <ItemGroup>
+    <!-- A definition is an AdditionalFiles item marked as such, other AdditionalFiles are left alone. -->
+    <AdditionalFiles Include="@(ApiMocksSpec)" ApiMocksSpec="true" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="ApiMocksSpec" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Name" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Port" />
+    <CompilerVisibleProperty Include="MockHosting" />
+    <CompilerVisibleProperty Include="MockHttps" />
+  </ItemGroup>
+
+  <!-- The debug symbols are larger than the mock itself and would become part of the image. They stay in the folder
+       'native' of the build output. -->
+  <PropertyGroup Condition="'$(MockHosting)' == 'Container' And '$(CopyOutputSymbolsToPublishDirectory)' == ''">
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(MockHosting)' == 'Container'">
+    <ContainerPort Include="8080" Type="tcp" />
+    <ContainerPort Include="@(ApiMocksSpec->'%(Port)'->Distinct())" Exclude="8080" Type="tcp" />
+  </ItemGroup>
+
+  <!-- An ApiMocksSpec may be a URL. The build only reads its checked-in copy, loading it is a separate target:
+       dotnet build -t:UpdateApiMocksSpecs [-p:Spec=Name] -->
+  <UsingTask TaskName="NetEvolve.ApiMocks.ApiMocksSpecs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Memory.dll" />
+      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Text.Json.dll" />
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)ApiMocksSpecs.cs" />
+    </Task>
+  </UsingTask>
+
+  <ItemGroup>
+    <!-- Definitions and their copies are input of the build, they are not part of the published mock. The Web SDK
+         would publish every .json file. -->
+    <Content Remove="@(ApiMocksSpec)" />
+    <Content Remove="specs/apimocks.lock.json" />
+    <Content Remove="@(ApiMocksSpec->'specs/%(Name).json');@(ApiMocksSpec->'specs/%(Name).yaml')" />
+  </ItemGroup>
+
+  <Target Name="_ApiMocksUrlSpecs">
+    <ItemGroup>
+      <_ApiMocksUrlSpec Include="@(ApiMocksSpec)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\A[A-Za-z][A-Za-z0-9+.\-]+://'))" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Replaces each URL with its copy, before anything reads AdditionalFiles. -->
+  <Target Name="_ApiMocksSpecCopies" DependsOnTargets="_ApiMocksUrlSpecs" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_ApiMocksSpecCopy Include="@(_ApiMocksUrlSpec->'$(MSBuildProjectDirectory)/specs/%(Name).json'->Exists())" />
+      <_ApiMocksSpecCopy Include="@(_ApiMocksUrlSpec->'$(MSBuildProjectDirectory)/specs/%(Name).yaml'->Exists())" />
+      <AdditionalFiles Remove="@(_ApiMocksUrlSpec)" />
+      <AdditionalFiles Include="@(_ApiMocksSpecCopy)" ApiMocksSpec="true" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Checksums are only computed again if a copy, the lock file, the project or the set of URLs changed. -->
+  <Target Name="_ApiMocksSpecState" DependsOnTargets="_ApiMocksSpecCopies">
+    <Hash ItemsToHash="@(_ApiMocksUrlSpec->'%(Identity)|%(Name)');@(_ApiMocksSpecCopy)">
+      <Output TaskParameter="HashResult" PropertyName="_ApiMocksSpecHash" />
+    </Hash>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)apimocks.specs.state" Lines="$(_ApiMocksSpecHash)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target
+    Name="_VerifyApiMocksSpecs"
+    DependsOnTargets="_ApiMocksSpecState"
+    BeforeTargets="PrepareForBuild"
+    Inputs="$(MSBuildAllProjects);$(IntermediateOutputPath)apimocks.specs.state;@(_ApiMocksSpecCopy);$(MSBuildProjectDirectory)/specs/apimocks.lock.json"
+    Outputs="$(IntermediateOutputPath)apimocks.specs.verified"
+  >
+    <NetEvolve.ApiMocks.ApiMocksSpecs
+      Condition="'@(_ApiMocksUrlSpec)' != ''"
+      ProjectDirectory="$(MSBuildProjectDirectory)"
+      Specs="@(_ApiMocksUrlSpec)"
+      GeneratorFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
+    >
+      <Output TaskParameter="Warned" PropertyName="_ApiMocksSpecWarned" />
+    </NetEvolve.ApiMocks.ApiMocksSpecs>
+    <!-- Without the stamp the next build checks again, so that a warning does not disappear. -->
+    <Touch Condition="'$(_ApiMocksSpecWarned)' != 'True'" Files="$(IntermediateOutputPath)apimocks.specs.verified" AlwaysCreate="true" />
+  </Target>
+
+  <Target Name="UpdateApiMocksSpecs" DependsOnTargets="_ApiMocksUrlSpecs">
+    <NetEvolve.ApiMocks.ApiMocksSpecs
+      ProjectDirectory="$(MSBuildProjectDirectory)"
+      Specs="@(_ApiMocksUrlSpec)"
+      Update="true"
+      GeneratorFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
+      Only="$(Spec)"
+    />
+  </Target>
+
+  <!-- PublishAot set here would be too late for restore, so the settings stay in the project and are only checked. -->
+  <Target Name="ValidateApiMocks" BeforeTargets="PrepareForBuild">
+    <!-- MSBuild compares case-insensitively, the generator does not. -->
+    <Error
+      Condition="'$(MockHosting)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(MockHosting)', '\A(InProcess|Standalone|Container)\z'))"
+      Code="NAM1001"
+      Text="MockHosting '$(MockHosting)' is not one of InProcess, Standalone, Container."
+    />
+    <Error
+      Condition="'$(MockHttps)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(MockHttps)', '\A(true|false)\z'))"
+      Code="NAM1010"
+      Text="MockHttps '$(MockHttps)' is not one of true, false."
+    />
+    <Error
+      Condition="('$(MockHosting)' == 'Standalone' Or '$(MockHosting)' == 'Container') And '$(OutputType)' != 'Exe'"
+      Code="NAM1003"
+      Text="MockHosting '$(MockHosting)' generates an entry point and requires OutputType Exe."
+    />
+    <ItemGroup Condition="'$(MockHosting)' == 'Container'">
+      <_ApiMocksMissingSetting Include="PublishAot=true" Condition="'$(PublishAot)' != 'true'" />
+      <_ApiMocksMissingSetting Include="InvariantGlobalization=true" Condition="'$(InvariantGlobalization)' != 'true'" />
+      <_ApiMocksMissingSetting Include="ContainerFamily" Condition="'$(ContainerFamily)' == ''" />
+      <_ApiMocksMissingSetting Include="ContainerRepository" Condition="'$(ContainerRepository)' == ''" />
+    </ItemGroup>
+    <Error Condition="'@(_ApiMocksMissingSetting)' != ''" Code="NAM1002" Text="MockHosting 'Container' requires these properties in the project file: @(_ApiMocksMissingSetting, ', ')." />
+    <Warning
+      Condition="'%(ApiMocksSpec.Identity)' != '' And $([System.IO.Path]::IsPathRooted('%(ApiMocksSpec.Identity)'))"
+      Code="NAM1004"
+      Text="ApiMocksSpec '%(ApiMocksSpec.Identity)' is an absolute path, which only works on this machine."
+    />
+  </Target>
+</Project>

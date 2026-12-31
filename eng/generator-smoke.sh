@@ -15,7 +15,7 @@ mkdir "$work/feed" "$work/consumer" "$work/mock" "$work/shop" "$work/shop.tests"
 # Windows runners use Git Bash; .NET needs native paths.
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 
-for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime NetEvolve.Understudy.Testing; do
+for project in NetEvolve.ApiMocks NetEvolve.ApiMocks.Runtime NetEvolve.ApiMocks.Testing; do
   dotnet pack "$repository/src/$project" -c Release -o "$(native "$work/feed")" \
     -p:IsPackable=true -p:Version=0.0.0-smoke
 done
@@ -39,15 +39,15 @@ cat > consumer.csproj <<'XML'
     <!-- The generated DTOs must not need reflection. -->
     <IsAotCompatible>true</IsAotCompatible><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
-    <UnderstudySpec Include="small.yaml;large.yaml;refs.yaml" />
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.0.0-smoke" />
+    <ApiMocksSpec Include="small.yaml;large.yaml;refs.yaml" />
     <AdditionalFiles Include="shared/responses.yaml" />
-    <!-- Not a definition: without UnderstudySpec metadata the generator has to ignore it. -->
+    <!-- Not a definition: without ApiMocksSpec metadata the generator has to ignore it. -->
     <AdditionalFiles Include="settings.json" />
   </ItemGroup>
 </Project>
 XML
-echo 'foreach (var (name, count) in UnderstudyDefinitions.All) Console.WriteLine($"{name}={count}");' > Program.cs
+echo 'foreach (var (name, count) in ApiMocksDefinitions.All) Console.WriteLine($"{name}={count}");' > Program.cs
 echo '{}' > settings.json
 # A definition may only reference files which are AdditionalFiles.
 mkdir shared
@@ -77,7 +77,7 @@ YAML
 dotnet build -c Release -p:ReportAnalyzer=true -p:UseSharedCompilation=false -v:detailed > build.log || { grep -E 'error|warning' build.log; exit 1; }
 # CS8784/CS8785: the generator failed to load or threw.
 ! grep -E 'CS878[45]|CS8032' build.log
-grep -E 'UnderstudyGenerator|Total generator execution time' build.log | head -5
+grep -E 'ApiMocksGenerator|Total generator execution time' build.log | head -5
 echo "large.yaml: $(wc -c < large.yaml) bytes, $operations operations"
 
 output="$(dotnet bin/Release/net11.0/consumer.dll | tr -d '\r')"
@@ -124,7 +124,7 @@ echo '{"openapi":"3.0.3","info":{"title":"Items","version":"1"},"paths":{"/items
 sed 's|/orders|/refunds|' small.yaml > "$work/mock/refunds.yaml"
 sed 's|/orders|/absolute|' small.yaml > "$work/consumer/absolute.yaml"
 cat > "$work/mock/ReservedIds.cs" <<'CS'
-using NetEvolve.Understudy.Runtime;
+using NetEvolve.ApiMocks.Runtime;
 
 [MockBehavior]
 public sealed class ReservedIds : IMockBehavior
@@ -139,13 +139,13 @@ cat > Mock.csproj <<'XML'
   <PropertyGroup><TargetFramework>net11.0</TargetFramework>
     <PaymentsPort Condition="'$(PaymentsPort)' == ''">8081</PaymentsPort></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
-    <UnderstudySpec Include="orders.yaml" Name="Orders" />
-    <UnderstudySpec Include="payments.yaml" Name="Payments" Port="$(PaymentsPort)" />
-    <UnderstudySpec Include="stock.yaml" Name="Stock" />
-    <UnderstudySpec Include="items.json" Name="Items" />
-    <UnderstudySpec Include="refunds.yaml" Name="Refunds" Port="8081" />
-    <UnderstudySpec Include="$(ExtraSpec)" Condition="'$(ExtraSpec)' != ''" />
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.0.0-smoke" />
+    <ApiMocksSpec Include="orders.yaml" Name="Orders" />
+    <ApiMocksSpec Include="payments.yaml" Name="Payments" Port="$(PaymentsPort)" />
+    <ApiMocksSpec Include="stock.yaml" Name="Stock" />
+    <ApiMocksSpec Include="items.json" Name="Items" />
+    <ApiMocksSpec Include="refunds.yaml" Name="Refunds" Port="8081" />
+    <ApiMocksSpec Include="$(ExtraSpec)" Condition="'$(ExtraSpec)' != ''" />
   </ItemGroup>
 </Project>
 XML
@@ -162,23 +162,23 @@ fails() { # $1 = expected code, rest = build arguments
 container=(-p:MockHosting=Container -p:PublishAot=true -p:InvariantGlobalization=true
   -p:ContainerFamily=resolute-chiseled -p:ContainerRepository=mocks/smoke)
 
-fails UST1001 -p:MockHosting=standalone
-fails UST1001 -p:MockHosting=Kestrel
-fails UST1010 -p:MockHosting=Standalone -p:MockHttps=yes
-fails UST1010 -p:MockHosting=Standalone -p:MockHttps=True
-fails UST1002 -p:MockHosting=Container
+fails NAM1001 -p:MockHosting=standalone
+fails NAM1001 -p:MockHosting=Kestrel
+fails NAM1010 -p:MockHosting=Standalone -p:MockHttps=yes
+fails NAM1010 -p:MockHosting=Standalone -p:MockHttps=True
+fails NAM1002 -p:MockHosting=Container
 for setting in PublishAot InvariantGlobalization ContainerFamily ContainerRepository; do
-  fails UST1002 "${container[@]}" "-p:$setting="
+  fails NAM1002 "${container[@]}" "-p:$setting="
 done
-fails UST1003 -p:MockHosting=Standalone -p:OutputType=Library
+fails NAM1003 -p:MockHosting=Standalone -p:OutputType=Library
 
 succeeds -p:MockHosting=InProcess -p:OutputType=Library
-! grep -q 'UST1004' build.log
+! grep -q 'NAM1004' build.log
 succeeds -p:MockHosting=InProcess -p:OutputType=Library "-p:ExtraSpec=$(native "$work/consumer/absolute.yaml")"
-grep -q 'warning UST1004' build.log || { echo 'no warning for an absolute path'; exit 1; }
+grep -q 'warning NAM1004' build.log || { echo 'no warning for an absolute path'; exit 1; }
 
 # Orders and payments both define POST /orders.
-fails UST0010 -p:MockHosting=InProcess -p:OutputType=Library -p:PaymentsPort=8080
+fails NAM0010 -p:MockHosting=InProcess -p:OutputType=Library -p:PaymentsPort=8080
 
 succeeds "${container[@]}"
 ports="$(dotnet msbuild Mock.csproj "${container[@]}" -getItem:ContainerPort | tr -d '\r')"
@@ -239,15 +239,15 @@ cat > Mock.csproj <<XML
   <PropertyGroup><TargetFramework>net11.0</TargetFramework><MockHosting>Standalone</MockHosting>
     <PaymentsUrl Condition="'\$(PaymentsUrl)' == ''">http://localhost:$port/openapi.json?sig=s3cret&amp;x=a/*</PaymentsUrl></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
-    <UnderstudySpec Include="\$(PaymentsUrl)" Name="Payments" />
-    <UnderstudySpec Include="http://127.0.0.1:$port/yaml/orders.yaml" Name="Orders" Port="8081" />
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.0.0-smoke" />
+    <ApiMocksSpec Include="\$(PaymentsUrl)" Name="Payments" />
+    <ApiMocksSpec Include="http://127.0.0.1:$port/yaml/orders.yaml" Name="Orders" Port="8081" />
   </ItemGroup>
 </Project>
 XML
-update() { dotnet build Mock.csproj -t:UpdateUnderstudySpecs "$@" > update.log 2>&1 || { cat update.log; return 1; }; }
+update() { dotnet build Mock.csproj -t:UpdateApiMocksSpecs "$@" > update.log 2>&1 || { cat update.log; return 1; }; }
 
-fails UST1005
+fails NAM1005
 [[ ! -e specs ]]
 ! grep -q 'GET ' "$work/server.log" || { echo 'a normal build accessed the network'; exit 1; }
 
@@ -256,11 +256,11 @@ update -p:Spec=Payments
 grep -qF '"GET /openapi.json?sig=s3cret&x=a/* HTTP' "$work/server.log" || { echo 'the URL was changed'; cat "$work/server.log"; exit 1; }
 update
 [[ -f specs/Orders.yaml ]]
-! grep -q 's3cret' specs/understudy.lock.json update.log || { echo 'the query string leaked'; exit 1; }
+! grep -q 's3cret' specs/apimocks.lock.json update.log || { echo 'the query string leaked'; exit 1; }
 
 echo '<html>maintenance</html>' > "$work/remote/openapi.json"
 ! update > /dev/null || { echo 'an invalid download was accepted'; exit 1; }
-grep -q 'error UST1008' update.log
+grep -q 'error NAM1008' update.log
 grep -q '"/payments"' specs/Payments.json || { echo 'the old copy is gone'; exit 1; }
 
 # From here on nothing answers, the copies are all a build needs.
@@ -273,22 +273,22 @@ done
 content="$(dotnet msbuild Mock.csproj -getItem:Content | tr -d '\r')"
 ! grep -q 'specs' <<< "$content" || { echo "the copies would be published: $content"; exit 1; }
 dotnet publish Mock.csproj -c Release -o "$(native "$work/publish-url")" > publish.log 2>&1 || { cat publish.log; exit 1; }
-published="$(find "$work/publish-url" -name 'Payments.json' -o -name '*.yaml' -o -name 'understudy.lock.json')"
+published="$(find "$work/publish-url" -name 'Payments.json' -o -name '*.yaml' -o -name 'apimocks.lock.json')"
 [[ -z "$published" ]] || { echo "copies are published: $published"; exit 1; }
 
 printf '\n' >> specs/Orders.yaml
 for _ in first second; do
   succeeds
-  grep -q 'warning UST1006' build.log || { echo 'no warning for an edited copy'; exit 1; }
+  grep -q 'warning NAM1006' build.log || { echo 'no warning for an edited copy'; exit 1; }
 done
 sed -i '$d' specs/Orders.yaml
 succeeds
-! grep -q 'UST1006' build.log
-fails UST1005 -p:PaymentsUrl=http://localhost:1/other.json
+! grep -q 'NAM1006' build.log
+fails NAM1005 -p:PaymentsUrl=http://localhost:1/other.json
 succeeds
 rm specs/Orders.yaml
-fails UST1005
-fails UST1007 -p:PaymentsUrl=http://example.invalid/openapi.json
+fails NAM1005
+fails NAM1007 -p:PaymentsUrl=http://example.invalid/openapi.json
 
 cd "$work/mock"
 echo "== MockHost"
@@ -303,13 +303,13 @@ cat > "$work/shop/Shop.csproj" <<'XML'
     <MockHosting>Container</MockHosting><PublishAot>true</PublishAot><InvariantGlobalization>true</InvariantGlobalization>
     <ContainerFamily>resolute-chiseled</ContainerFamily><ContainerRepository>mocks/smoke</ContainerRepository></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-smoke" />
-    <UnderstudySpec Include="orders.yaml" Name="Orders" />
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.0.0-smoke" />
+    <ApiMocksSpec Include="orders.yaml" Name="Orders" />
   </ItemGroup>
 </Project>
 XML
 cat > "$work/shop/Missing.cs" <<'CS'
-using NetEvolve.Understudy.Runtime;
+using NetEvolve.ApiMocks.Runtime;
 using Shop.Orders;
 
 [MockScenario("missing")]
@@ -324,14 +324,14 @@ cat > "$work/shop.tests/Shop.Tests.csproj" <<XML
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy.Testing" Version="0.0.0-smoke" />
+    <PackageReference Include="NetEvolve.ApiMocks.Testing" Version="0.0.0-smoke" />
     <PackageReference Include="TUnit" Version="$tunit" />
     <ProjectReference Include="../shop/Shop.csproj" />
   </ItemGroup>
 </Project>
 XML
 cat > "$work/shop.tests/Tests.cs" <<'CS'
-using NetEvolve.Understudy.Testing;
+using NetEvolve.ApiMocks.Testing;
 using Shop.Orders;
 
 public class Tests
@@ -353,4 +353,4 @@ dotnet test --project Shop.Tests.csproj -c Release > test.log 2>&1 || { cat test
 grep -E 'total|succeeded' test.log
 deps="$(find "$work/shop/bin" -name Shop.deps.json)"
 [[ -n "$deps" ]] || { echo 'no Shop.deps.json'; exit 1; }
-! grep -qE 'Understudy\.Testing|TestHost' $deps || { echo 'the mock references the testing package'; exit 1; }
+! grep -qE 'ApiMocks\.Testing|TestHost' $deps || { echo 'the mock references the testing package'; exit 1; }

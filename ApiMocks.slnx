@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NetEvolve.ApiMocks/NetEvolve.ApiMocks.csproj" />
+    <Project Path="src/NetEvolve.ApiMocks.Runtime/NetEvolve.ApiMocks.Runtime.csproj" />
+    <Project Path="src/NetEvolve.ApiMocks.Templates/NetEvolve.ApiMocks.Templates.csproj" />
+    <Project Path="src/NetEvolve.ApiMocks.Testing/NetEvolve.ApiMocks.Testing.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NetEvolve.ApiMocks.Runtime.Tests.Unit/NetEvolve.ApiMocks.Runtime.Tests.Unit.csproj" />
+    <Project Path="tests/NetEvolve.ApiMocks.Testing.Tests.Unit/NetEvolve.ApiMocks.Testing.Tests.Unit.csproj" />
+    <Project Path="tests/NetEvolve.ApiMocks.Tests.Unit/NetEvolve.ApiMocks.Tests.Unit.csproj" />
+  </Folder>
+</Solution>

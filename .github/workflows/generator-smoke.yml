@@ -6,9 +6,9 @@ on:
     paths:
       - '.github/workflows/generator-smoke.yml'
       - 'eng/generator-smoke.sh'
-      - 'src/NetEvolve.Understudy/**'
-      - 'src/NetEvolve.Understudy.Runtime/**'
-      - 'src/NetEvolve.Understudy.Testing/**'
+      - 'src/NetEvolve.ApiMocks/**'
+      - 'src/NetEvolve.ApiMocks.Runtime/**'
+      - 'src/NetEvolve.ApiMocks.Testing/**'
       - 'Directory.*.props'
       - 'global.json'
   workflow_dispatch:

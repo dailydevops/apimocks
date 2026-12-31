@@ -1,8 +1,8 @@
 <Project>
   <PropertyGroup Label="Package settings">
     <Title>$(MSBuildProjectName)</Title>
-    <RepositoryUrl>https://github.com/dailydevops/understudy</RepositoryUrl>
-    <PackageProjectUrl>https://github.com/dailydevops/understudy</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/dailydevops/apimocks</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/dailydevops/apimocks</PackageProjectUrl>
     <PackageReleaseNotes>$(PackageProjectUrl)/releases</PackageReleaseNotes>
     <PackageTags>openapi;swagger;mock;source-generator;testing</PackageTags>
     <CopyrightYearStart>2026</CopyrightYearStart>

@@ -1,4 +1,4 @@
-# NetEvolve.Understudy: Concept
+# NetEvolve.ApiMocks: Concept
 
 As of 2026-12-30, draft.
 
@@ -26,7 +26,7 @@ One or more OpenAPI definitions are turned into a standalone API mock at build t
 
 | Topic | Decision |
 |---|---|
-| Name | `NetEvolve.Understudy` for packages and namespaces. Small TypeScript projects with the same name and a similar purpose are known and accepted (section 10). The NuGet prefix `NetEvolve.` belongs to the project owner. Trademark rights were not checked |
+| Name | `NetEvolve.ApiMocks` for packages and namespaces: the project builds mocks of APIs. Diagnostic IDs start with `NAM` (NetEvolve.ApiMocks). The NuGet prefix `NetEvolve.` belongs to the project owner. Trademark rights were not checked |
 | Publication | Open source (MIT) on NuGet.org |
 | Project shape | Own, referenceable mock project |
 | Behavior | Examples from the spec plus named scenarios, stateless |
@@ -41,7 +41,7 @@ One or more OpenAPI definitions are turned into a standalone API mock at build t
 
 ## 3. Developer experience
 
-Create a project, preferably with `dotnet new understudy`:
+Create a project, preferably with `dotnet new apimocks`:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk.Web">
@@ -56,9 +56,9 @@ Create a project, preferably with `dotnet new understudy`:
     <ContainerRepository>mocks/shop</ContainerRepository>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy" Version="0.1.0" />
-    <UnderstudySpec Include="orders.yaml" Name="Orders" />
-    <UnderstudySpec Include="payments.json" Name="Payments" />
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.1.0" />
+    <ApiMocksSpec Include="orders.yaml" Name="Orders" />
+    <ApiMocksSpec Include="payments.json" Name="Payments" />
   </ItemGroup>
 </Project>
 ```
@@ -113,7 +113,7 @@ A mock project holds any number of definitions, also in different formats and ve
 - **Resolution:** move one definition to its own port. The port is added as `ContainerPort` to the image. Definitions sharing a custom port are checked for conflicts the same way.
 
   ```xml
-  <UnderstudySpec Include="payments.json" Name="Payments" Port="8081" />
+  <ApiMocksSpec Include="payments.json" Name="Payments" Port="8081" />
   ```
 
 - **Within one definition:** literal segments win over parameters. Paths which routing cannot tell apart, such as `/a` and `/a/` or `/files/v-{x}` and `/files/{y}.json`, mock only the first one and report a warning for the others. Paths with the same signature and different methods are all mocked without a warning.
@@ -128,22 +128,22 @@ A path prefix per API was rejected: clients calling paths with a leading `/` byp
 ### Spec by URL
 
 ```xml
-<UnderstudySpec Include="https://api.example.com/openapi.json" Name="Payments" />
+<ApiMocksSpec Include="https://api.example.com/openapi.json" Name="Payments" />
 ```
 
 ```bash
-dotnet build -t:UpdateUnderstudySpecs                    # load all URLs
-dotnet build -t:UpdateUnderstudySpecs -p:Spec=Payments   # only one
+dotnet build -t:UpdateApiMocksSpecs                    # load all URLs
+dotnet build -t:UpdateApiMocksSpecs -p:Spec=Payments   # only one
 ```
 
 - **Items:** an `Include` with a scheme is a URL. It needs a unique `Name` of letters, digits and `_`, which becomes the file name. `;` separates items and `%XX` is unescaped by MSBuild, write `%253B` or `%2520` to send `%3B` or `%20`.
-- **Copy:** stored as `specs/<Name>.json` or `.yaml` and checked in. `specs/understudy.lock.json` records URL, SHA-256 of the copy (independent of line endings) and SHA-256 of the whole URL.
-- **Build:** uses only the copy and never accesses the network. A missing copy or changed URL fails the build (`UST1005`) and names the command. A manually edited copy produces a warning (`UST1006`).
+- **Copy:** stored as `specs/<Name>.json` or `.yaml` and checked in. `specs/apimocks.lock.json` records URL, SHA-256 of the copy (independent of line endings) and SHA-256 of the whole URL.
+- **Build:** uses only the copy and never accesses the network. A missing copy or changed URL fails the build (`NAM1005`) and names the command. A manually edited copy produces a warning (`NAM1006`).
 - **Loading:** HTTPS only, `http` only for loopback addresses. Every redirect (at most 5) is checked against the same rule, and `https` never redirects to `http`. Each definition is limited to 50 MiB and 100 seconds. If the response is a definition the generator cannot use, the old copy is kept. The copy is replaced atomically.
 - **Build time:** checksums are only recomputed if a copy, the lock file, the project file or the URLs changed (MSBuild `Inputs`/`Outputs`). Without changes MSBuild skips compilation, so the generator does not run. In the IDE the incremental generator regenerates only changed definitions. A command-line recompile may parse the specs again, spike 1 measures that with a large spec.
 - **Update:** the lock file also stores the `ETag` if the server sends one. A stored `ETag` is sent as `If-None-Match` while the copy is unchanged, and `304 Not Modified` keeps it. With an equal checksum the copy stays untouched.
 - **Credentials:** URLs with user name and password are rejected. Protected specs are downloaded manually in v1 and included as a file.
-- **Query strings:** sent to the server, but never logged by Understudy. The lock file stores the URL without query and fragment, a change is noticed by the hash. The URL in the project file and MSBuild logs of high verbosity still contain them, so do not put a secret there: keep it in a property which is set from the environment, or include a downloaded file. Secrets in the path are not detected.
+- **Query strings:** sent to the server, but never logged by ApiMocks. The lock file stores the URL without query and fragment, a change is noticed by the hash. The URL in the project file and MSBuild logs of high verbosity still contain them, so do not put a secret there: keep it in a property which is set from the environment, or include a downloaded file. Secrets in the path are not detected.
 - **External `$ref`:** not followed while loading, a diagnostic says so.
 - **Implementation:** an MSBuild task shipped as source in the package and compiled by MSBuild on first use (`RoslynCodeTaskFactory`), with the loader of the generator, so that an update accepts what the build accepts. Nothing is downloaded besides the definitions.
 
@@ -209,10 +209,10 @@ payments.json ─┴─AdditionalFiles─▶ Generator ──C#──▶ Mock pr
 
 | Package | Content | In the container? |
 |---|---|---|
-| `NetEvolve.Understudy` | Generator and parser as analyzer, MSBuild targets, dependency on Runtime | No |
-| `NetEvolve.Understudy.Runtime` | Routing, scenario selection, error responses, health | Yes |
-| `NetEvolve.Understudy.Testing` | `MockHost` based on `TestServer`, referenced by test projects only | No |
-| `NetEvolve.Understudy.Templates` | `dotnet new` template | No |
+| `NetEvolve.ApiMocks` | Generator and parser as analyzer, MSBuild targets, dependency on Runtime | No |
+| `NetEvolve.ApiMocks.Runtime` | Routing, scenario selection, error responses, health | Yes |
+| `NetEvolve.ApiMocks.Testing` | `MockHost` based on `TestServer`, referenced by test projects only | No |
+| `NetEvolve.ApiMocks.Templates` | `dotnet new` template | No |
 
 **Hosting levels.** `MockHosting` takes exactly one value, each level includes the previous one:
 
@@ -311,7 +311,6 @@ A short search, not a full market analysis, found **no established tool with thi
 - [aspnetcore-openapi-source-generator](https://github.com/cristipufu/aspnetcore-openapi-source-generator): closest, generates a CRUD mock API from YAML with Roslyn.
 - [Atc.Rest.Api.SourceGenerator](https://www.nuget.org/packages/Atc.Rest.Api.SourceGenerator): server and client code for real APIs, not a mock.
 - [WireMock.Net.OpenApiParser](https://www.nuget.org/packages/WireMock.Net.OpenApiParser): creates WireMock mappings from OpenAPI. A good choice if generated types are not needed.
-- [hortocam/understudy](https://github.com/hortocam/understudy) and [rspieker/understudy](https://github.com/rspieker/understudy): same name, small TypeScript projects.
 
 ## Sources
 

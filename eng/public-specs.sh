@@ -28,7 +28,7 @@ GitHub30Yaml yaml 1307 1bba83d422ffcbe4d0f6402854096cecf907c9cdae38af8e80e01f5e4
 GitHub31 json 1307 c22fc38f0f62da11fcc7f19fd5487ce8887db02ec67b7675f1935c8729b9a13a $github/descriptions-next/api.github.com/api.github.com.json
 "
 
-for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime; do
+for project in NetEvolve.ApiMocks NetEvolve.ApiMocks.Runtime; do
   dotnet pack "$repository/src/$project" -c Release -o "$(native "$work/feed")" \
     -p:IsPackable=true -p:Version=0.0.0-specs > "$work/pack.log" || { cat "$work/pack.log"; exit 1; }
 done
@@ -61,12 +61,12 @@ while read -r name extension operations sha url; do
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NetEvolve.Understudy" Version="0.0.0-specs" />
-    <UnderstudySpec Include="$name.$extension" />
+    <PackageReference Include="NetEvolve.ApiMocks" Version="0.0.0-specs" />
+    <ApiMocksSpec Include="$name.$extension" />
   </ItemGroup>
 </Project>
 XML
-  echo 'foreach (var (name, count) in UnderstudyDefinitions.All) Console.WriteLine($"{name}={count}");' > "$name/Program.cs"
+  echo 'foreach (var (name, count) in ApiMocksDefinitions.All) Console.WriteLine($"{name}={count}");' > "$name/Program.cs"
   dotnet restore "$name/$name.csproj" > "$name/restore.log" || { cat "$name/restore.log"; exit 1; }
 
   # A new compiler process each time, so that no run profits from the one before.
@@ -91,12 +91,12 @@ XML
     output="$(dotnet "$name/bin/Release/net11.0/$name.dll" | tr -d '\r')"
     echo "   mocked operations: $output (definition: $operations)"
     [[ "$output" == "$name.$extension=$operations" ]] || { echo "   FAILED: operations are missing"; failed=1; }
-  elif grep -E '^error ' "$name/diagnostics.log" | grep -qvE '^error UST' || ! grep -q '^error UST' "$name/diagnostics.log"; then
+  elif grep -E '^error ' "$name/diagnostics.log" | grep -qvE '^error NAM' || ! grep -q '^error NAM' "$name/diagnostics.log"; then
     echo "   FAILED: the build failed without a diagnostic of the generator"
     grep -m10 -E 'error' "$name/build.log"
     failed=1
   else
-    grep -m10 '^error UST' "$name/diagnostics.log"
+    grep -m10 '^error NAM' "$name/diagnostics.log"
   fi
 
   [[ -z "${PUBLIC_SPECS_LOGS:-}" ]] || cp "$name/diagnostics.log" "$PUBLIC_SPECS_LOGS/$name.log"

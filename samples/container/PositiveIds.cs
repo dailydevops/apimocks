@@ -1,7 +1,7 @@
 namespace Shop.Mock;
 
 using System;
-using NetEvolve.Understudy.Runtime;
+using NetEvolve.ApiMocks.Runtime;
 
 /// <summary>Numeric IDs below 1 are invalid in every operation, whatever scenario is active.</summary>
 [MockBehavior]
