@@ -263,6 +263,36 @@ public class ScenarioTests
     }
 
     [Test]
+    public async Task Scenario_OperationWhichIsOnlyRead_IsLeftToTheNextOne(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var app = await StartAsync(
+            """
+            [MockScenario("reads")]
+            public sealed class Reads : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock) => _ = mock.CreateOrder;
+            }
+
+            [MockScenario("responds")]
+            public sealed class Responds : IordersScenario
+            {
+                public void Configure(ordersScenarioBuilder mock) => mock.CreateOrder.RespondRaw(501, null, "");
+            }
+            """,
+            "reads,responds",
+            cancellationToken: cancellationToken
+        );
+
+        var (status, _, _) = await SendAsync(app, "POST", "/orders", cancellationToken: cancellationToken);
+
+        _ = await Assert.That(status).IsEqualTo(501);
+    }
+
+    [Test]
     public async Task When_Rules_WinInOrderBeforeTheUnrestrictedOneAndOtherScenarios(
         CancellationToken cancellationToken = default
     )
