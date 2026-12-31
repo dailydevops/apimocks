@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.OpenApi;
 using Microsoft.OpenApi.Reader;
@@ -13,7 +14,7 @@ using SharpYaml.Serialization;
 /// <summary>Converts an OpenAPI definition into the intermediate model. Independent of Roslyn.</summary>
 /// <remarks>
 /// The definition is untrusted input. External references are never loaded, and the reader limits the nesting depth
-/// to 64, which bounds the recursion of this type. Schema references are kept by name and therefore never followed.
+/// to 64 (SharpYaml and <c>JsonNode</c> alike), which bounds the recursion of this type. Schema references are kept by name and therefore never followed.
 /// </remarks>
 internal static class OpenApiLoader
 {
@@ -46,14 +47,39 @@ internal static class OpenApiLoader
         var settings = new OpenApiReaderSettings { LoadExternalRefs = false };
         settings.AddYamlReader();
 
-        var (document, result) = OpenApiDocument.Parse(text, isJson ? "json" : "yaml", settings);
+        var raw = TryParseTree(text, isJson);
+        var version = Version(raw, out var isSwagger);
+        var isModern = !isSwagger && version is not null && !version.StartsWith("3.0", StringComparison.Ordinal);
+        var tree = new List<ApiDiagnostic>();
 
-        if (document is not null && result!.SpecificationVersion != OpenApiSpecVersion.OpenApi3_0)
+        CheckTree(raw, "#", isNameMap: false, new(isSwagger, isModern), tree);
+
+        // The reader gets a rewritten definition where it would lose or reject what the version allows.
+        if (raw is JsonObject root && (isSwagger || isModern))
         {
-            var key = result.SpecificationVersion == OpenApiSpecVersion.OpenApi2_0 ? "swagger" : "openapi";
-            diagnostics.Add(
-                new(ApiDiagnostic.UnsupportedVersion, "#/" + key, "Only OpenAPI 3.0 is supported at the moment")
-            );
+            if (isSwagger)
+            {
+                SpecNormalizer.Swagger(root, tree);
+            }
+            else
+            {
+                SpecNormalizer.Schemas(root, "#", isNameMap: false, tree);
+            }
+
+            (text, isJson) = (root.ToJsonString(), true);
+        }
+
+        OpenApiDocument? document;
+        OpenApiDiagnostic? result;
+
+        try
+        {
+            (document, result) = OpenApiDocument.Parse(text, isJson ? "json" : "yaml", settings);
+        }
+        catch (OpenApiUnsupportedSpecVersionException exception)
+        {
+            var key = isSwagger ? "swagger" : "openapi";
+            diagnostics.Add(new(ApiDiagnostic.UnsupportedVersion, "#/" + key, exception.Message));
             return null;
         }
 
@@ -64,6 +90,8 @@ internal static class OpenApiLoader
 
         if (document is null || diagnostics.Count > 0)
         {
+            diagnostics.AddRange(tree);
+
             if (diagnostics.Count == 0)
             {
                 diagnostics.Add(new(ApiDiagnostic.Invalid, "#", "the document could not be read"));
@@ -81,16 +109,54 @@ internal static class OpenApiLoader
             }
         }
 
-        var raw = ParseTree(text, isJson);
-        CheckTree(raw, "#", isNameMap: false, diagnostics);
+        diagnostics.AddRange(tree);
 
-        if (raw?["paths"] is null)
+        if (raw?["paths"] is null && !(isModern && raw?["webhooks"] is not null))
         {
             diagnostics.Add(new(ApiDiagnostic.Invalid, "#", "no paths found"));
             return null;
         }
 
-        return new Mapper(document, diagnostics).Map();
+        var definition = new Mapper(document, isSwagger, diagnostics).Map();
+
+        if (isSwagger)
+        {
+            // The reader moves these members, the diagnostics name the place in the definition.
+            for (var index = 0; index < diagnostics.Count; index++)
+            {
+                diagnostics[index] = diagnostics[index] with { Pointer = SwaggerPointer(diagnostics[index].Pointer) };
+            }
+        }
+
+        return definition;
+    }
+
+    private static string? Version(JsonNode? raw, out bool isSwagger)
+    {
+        var members = raw as JsonObject;
+        isSwagger = members?["swagger"] is not null;
+        return (members?["swagger"] ?? members?["openapi"])?.ToString();
+    }
+
+    private static string SwaggerPointer(string pointer) =>
+        pointer
+            .Replace("#/components/schemas", "#/definitions")
+            .Replace("#/components/parameters", "#/parameters")
+            .Replace("#/components/responses", "#/responses");
+
+    /// <summary><see langword="null"/> for a broken definition, which the reader reports.</summary>
+    private static JsonNode? TryParseTree(string text, bool isJson)
+    {
+        try
+        {
+            return ParseTree(text, isJson);
+        }
+#pragma warning disable CA1031 // The reader reports what is wrong.
+        catch (Exception exception) when (exception is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return null;
+        }
     }
 
     private static string Normalize(string? pointer) =>
@@ -126,13 +192,19 @@ internal static class OpenApiLoader
     }
 
     /// <summary>Finds what the reader drops without notice, and references which must not be loaded.</summary>
-    private static void CheckTree(JsonNode? node, string pointer, bool isNameMap, List<ApiDiagnostic> diagnostics)
+    private static void CheckTree(
+        JsonNode? node,
+        string pointer,
+        bool isNameMap,
+        (bool IsSwagger, bool IsModern) version,
+        List<ApiDiagnostic> diagnostics
+    )
     {
         if (node is JsonArray array)
         {
             for (var index = 0; index < array.Count; index++)
             {
-                CheckTree(array[index], $"{pointer}/{index}", isNameMap: false, diagnostics);
+                CheckTree(array[index], $"{pointer}/{index}", isNameMap: false, version, diagnostics);
             }
         }
 
@@ -149,7 +221,13 @@ internal static class OpenApiLoader
         foreach (var member in members)
         {
             // Data such as examples may contain anything, including "$ref".
-            if (!isNameMap && IsData(member.Key))
+            // In Swagger 2.0 'examples' maps media types to values, in a schema of 3.1 it is a list of values.
+            if (
+                !isNameMap
+                && (
+                    IsData(member.Key) || (member.Key == "examples" && (version.IsSwagger || member.Value is JsonArray))
+                )
+            )
             {
                 continue;
             }
@@ -158,21 +236,39 @@ internal static class OpenApiLoader
             var childIsNameMap =
                 !isNameMap
                 && member.Key
-                    is "callbacks"
+                    is "additionalOperations"
+                        or "callbacks"
                         or "content"
+                        or "definitions"
                         or "examples"
                         or "headers"
                         or "links"
+                        or "mediaTypes"
                         or "parameters"
+                        or "pathItems"
                         or "paths"
                         or "properties"
                         or "requestBodies"
                         or "responses"
-                        or "schemas";
+                        or "schemas"
+                        or "webhooks";
 
-            if (childIsNameMap && member.Key is "properties" or "schemas" && member.Value is JsonObject schemas)
+            if (
+                childIsNameMap
+                && member.Key is "properties" or "schemas" or "definitions"
+                && member.Value is JsonObject schemas
+            )
             {
-                foreach (var schema in schemas.Where(static schema => schema.Value is not JsonObject))
+                // Boolean schemas are allowed since 3.1.
+                foreach (
+                    var schema in schemas.Where(schema =>
+                        schema.Value is not JsonObject
+                        && !(
+                            version.IsModern
+                            && schema.Value?.GetValueKind() is JsonValueKind.True or JsonValueKind.False
+                        )
+                    )
+                )
                 {
                     diagnostics.Add(
                         new(ApiDiagnostic.Invalid, Append(child, schema.Key), "a schema has to be an object")
@@ -180,7 +276,7 @@ internal static class OpenApiLoader
                 }
             }
 
-            CheckTree(member.Value, child, childIsNameMap, diagnostics);
+            CheckTree(member.Value, child, childIsNameMap, version, diagnostics);
         }
     }
 
@@ -218,14 +314,15 @@ internal static class OpenApiLoader
         }
     }
 
-    private static bool IsData(string key) => key is "default" or "enum" or "example" or "value" || IsExtension(key);
+    private static bool IsData(string key) =>
+        key is "const" or "dataValue" or "default" or "enum" or "example" or "value" || IsExtension(key);
 
     private static bool IsExtension(string key) => key.StartsWith("x-", StringComparison.Ordinal);
 
     private static string Append(string pointer, string segment) =>
         pointer + "/" + segment.Replace("~", "~0").Replace("/", "~1");
 
-    private sealed class Mapper(OpenApiDocument document, List<ApiDiagnostic> diagnostics)
+    private sealed class Mapper(OpenApiDocument document, bool isSwagger, List<ApiDiagnostic> diagnostics)
     {
         private const string SchemaPrefix = "#/components/schemas/";
 
@@ -240,9 +337,22 @@ internal static class OpenApiLoader
                 ReportSecurity("#/security");
             }
 
+            if (document.Webhooks?.Count > 0)
+            {
+                Unsupported("#/webhooks", "webhooks are not supported");
+            }
+
+            if (
+                document.JsonSchemaDialect is { } dialect
+                && !dialect.OriginalString.StartsWith("https://spec.openapis.org/oas/", StringComparison.Ordinal)
+            )
+            {
+                Unsupported("#/jsonSchemaDialect", "other dialects than the one of OpenAPI are not evaluated");
+            }
+
             var operations = new List<ApiOperation>();
 
-            foreach (var path in document.Paths)
+            foreach (var path in document.Paths ?? [])
             {
                 MapPath(path.Key, path.Value, operations);
             }
@@ -445,6 +555,12 @@ internal static class OpenApiLoader
                     continue;
                 }
 
+                if (source == ParameterLocation.QueryString)
+                {
+                    Unsupported(location + "/in", "'querystring' parameters are not checked");
+                    continue;
+                }
+
                 ApiParameterLocation? target = source switch
                 {
                     ParameterLocation.Path => ApiParameterLocation.Path,
@@ -478,7 +594,12 @@ internal static class OpenApiLoader
 
             var isDefault = true;
 
-            if (parameter.Style is { } actual && actual != style)
+            if (parameter.Extensions?.ContainsKey(SpecNormalizer.CollectionFormat) == true)
+            {
+                isDefault = false;
+                Unsupported(pointer + "/collectionFormat", "of the arrays in the query only 'multi' is supported");
+            }
+            else if (parameter.Style is { } actual && actual != style)
             {
                 isDefault = false;
                 Unsupported(pointer + "/style", "only the default style is supported");
@@ -540,7 +661,18 @@ internal static class OpenApiLoader
                 Unsupported(pointer + "/links", "links are not supported");
             }
 
-            return new(status, MapContent(response.Content, pointer));
+            // Swagger 2.0 has 'produces' for every response, also for one without a body.
+            var content = isSwagger
+                ? response
+                    .Content?.Where(static entry =>
+                        entry.Value.Schema is not null
+                        || entry.Value.Example is not null
+                        || entry.Value.Examples?.Count > 0
+                    )
+                    .ToDictionary(static entry => entry.Key, static entry => entry.Value)
+                : response.Content;
+
+            return new(status, MapContent(content, pointer));
         }
 
         private EquatableArray<ApiContent> MapContent(IDictionary<string, IOpenApiMediaType>? content, string pointer)
@@ -564,18 +696,40 @@ internal static class OpenApiLoader
                     Unsupported(location, "forms are accepted, their content is not checked");
                 }
 
-                if (entry.Value.Encoding?.Count > 0)
+                var media = entry.Value;
+
+                if (media is OpenApiMediaTypeReference)
+                {
+                    var target = location;
+
+                    if (Resolve(media, "mediaTypes", ref target) is not { } resolved)
+                    {
+                        continue;
+                    }
+
+                    media = resolved;
+                }
+
+                if (
+                    media.ItemSchema is not null
+                    || media.ItemEncoding is not null
+                    || media.PrefixEncoding?.Count > 0
+                    || type.ToUpperInvariant()
+                        is "TEXT/EVENT-STREAM"
+                            or "APPLICATION/JSONL"
+                            or "APPLICATION/X-NDJSON"
+                            or "APPLICATION/JSON-SEQ"
+                )
+                {
+                    Unsupported(location, "streaming is not supported");
+                }
+
+                if (media.Encoding?.Count > 0)
                 {
                     Unsupported(location + "/encoding", "'encoding' is not evaluated");
                 }
 
-                result.Add(
-                    new(
-                        entry.Key,
-                        MapSchema(entry.Value.Schema, location + "/schema"),
-                        MapExample(entry.Value, location)
-                    )
-                );
+                result.Add(new(entry.Key, MapSchema(media.Schema, location + "/schema"), MapExample(media, location)));
             }
 
             return new(result);
@@ -605,7 +759,12 @@ internal static class OpenApiLoader
                 Unsupported(location + "/externalValue", "external examples are not loaded");
             }
 
-            return ToJson(example?.Value);
+            if (example?.SerializedValue is not null)
+            {
+                Unsupported(location + "/serializedValue", "serialized examples are not evaluated");
+            }
+
+            return ToJson(example?.DataValue ?? example?.Value);
         }
 
         private ApiSchema? MapSchema(IOpenApiSchema? element, string pointer)
@@ -624,6 +783,12 @@ internal static class OpenApiLoader
             ReportKeywords(schema, pointer);
 
             var type = schema.Type ?? default;
+            var types = (int)(type & ~JsonSchemaType.Null);
+
+            if ((types & (types - 1)) != 0)
+            {
+                Unsupported(pointer + "/type", "several types are not supported, any value is accepted");
+            }
             var properties = new List<ApiNamedSchema>();
 
             foreach (var property in schema.Properties ?? new Dictionary<string, IOpenApiSchema>())
@@ -633,7 +798,7 @@ internal static class OpenApiLoader
             }
 
 #pragma warning disable CS0618 // 'Example' is the OpenAPI 3.0 keyword, 'Examples' belongs to later versions.
-            var example = schema.Example;
+            var example = schema.Example ?? schema.Examples?.FirstOrDefault();
 #pragma warning restore CS0618
 
             return new()
@@ -745,6 +910,7 @@ internal static class OpenApiLoader
                     OpenApiRequestBodyReference item => (item.Reference, item.Target),
                     OpenApiResponseReference item => (item.Reference, item.Target),
                     OpenApiExampleReference item => (item.Reference, item.Target),
+                    OpenApiMediaTypeReference item => (item.Reference, item.Target),
                     _ => (null, null),
                 };
 

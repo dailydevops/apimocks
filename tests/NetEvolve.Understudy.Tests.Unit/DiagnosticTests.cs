@@ -181,16 +181,6 @@ public class DiagnosticTests
     }
 
     [Test]
-    [Arguments("3.1.0", "openapi")]
-    [Arguments("2.0", "swagger")]
-    public async Task Other_versions_are_not_supported_yet(string version, string key)
-    {
-        var text = Specs.Json($"{{ '{key}': '{version}', 'info': {{ 'title': 't', 'version': '1' }}, 'paths': {{}} }}");
-
-        await HasSingle(OpenApiLoader.Load("orders.json", text), "UST0005", "#/" + key);
-    }
-
-    [Test]
     [Arguments("{ nope")]
     [Arguments("[1]")]
     [Arguments("{}")]
