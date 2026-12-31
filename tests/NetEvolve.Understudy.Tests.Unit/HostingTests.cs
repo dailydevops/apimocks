@@ -47,15 +47,28 @@ public class HostingTests
         _ = await Assert.That(Harness.Run(hosting, Orders()).Sources).DoesNotContain("Main(");
 
     [Test]
-    [Arguments("Standalone", "localhost")]
-    [Arguments("Container", "*")]
-    public async Task Entry_point_listens_on_the_default_and_custom_ports(string hosting, string host)
+    [Arguments("Standalone", "", "localhost")]
+    [Arguments("Container", "$", "{host}")]
+    public async Task Entry_point_listens_on_the_default_and_custom_ports(string hosting, string prefix, string host)
     {
         var run = Harness.Run(hosting, Orders(port: "8081"));
 
         _ = await Assert.That(run.Errors).IsEqualTo("");
-        _ = await Assert.That(run.Sources).Contains($"\"http://{host}:8080\", \"http://{host}:8081\"");
+        _ = await Assert.That(run.Sources).Contains($"{prefix}\"http://{host}:8080\", {prefix}\"http://{host}:8081\"");
         _ = await Assert.That(run.Sources).Contains("UseUnderstudy(");
+    }
+
+    [Test]
+    public async Task Container_host_listens_on_all_interfaces_only_in_a_container_or_on_opt_in()
+    {
+        var run = Harness.Run("Container", Orders());
+
+        _ = await Assert.That(run.Errors).IsEqualTo("");
+        _ = await Assert
+            .That(run.Sources)
+            .Contains("GetEnvironmentVariable(\"DOTNET_RUNNING_IN_CONTAINER\") == \"true\"");
+        _ = await Assert.That(run.Sources).Contains("builder.Configuration[\"Mock:ListenAny\"] == \"true\"");
+        _ = await Assert.That(run.Sources).Contains(": \"localhost\";");
     }
 
     [Test]

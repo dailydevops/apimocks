@@ -67,8 +67,9 @@ The project contains `orders.yaml`, a scenario in `OrderNotFound.cs` and these s
 </Project>
 ```
 
-Start it with `dotnet run`. With `MockHosting` `Container` it listens on **all** network interfaces, on port 8080, so
-other hosts of your network can reach it. Use `dotnet run -p:MockHosting=Standalone` to listen on `localhost` only.
+Start it with `dotnet run`. It listens on `localhost`, port 8080. With `MockHosting` `Container` it listens on **all**
+network interfaces when it runs in a container (`DOTNET_RUNNING_IN_CONTAINER=true`, set by the .NET base images) or when
+you opt in with `Mock__ListenAny=true`. Other hosts can then reach it, and it has no authentication.
 
 ```bash
 curl http://localhost:8080/orders/4711
@@ -83,7 +84,7 @@ curl -H "X-Mock-Scenario: order-not-found" http://localhost:8080/orders/4711
 |---|---|
 | `InProcess` (default) | No entry point, for tests. A `Microsoft.NET.Sdk.Web` project then needs `<OutputType>Library</OutputType>` |
 | `Standalone` | Entry point with Kestrel on `localhost` |
-| `Container` | Entry point on all interfaces, the four settings above below `MockHosting` are required |
+| `Container` | Entry point on all interfaces inside a container, the four settings above below `MockHosting` are required |
 
 ## Definitions
 
