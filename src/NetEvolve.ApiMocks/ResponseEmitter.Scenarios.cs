@@ -166,7 +166,7 @@ internal sealed partial class ResponseEmitter
     }
 
     /// <summary>
-    /// The method <c>Respond{status}</c>. Ranges and <c>default</c> take the status, the body has the type of the
+    /// The method <c>Respond{status}</c>. Ranges and <see langword="default"/> take the status, the body has the type of the
     /// response.
     /// </summary>
     private void Method(StringBuilder methods, ApiResponse response, int index, string pointer)

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -51,23 +52,37 @@ public class ResponseTests
         );
     }
 
-    private static async Task<Answer> Send(MockOperation[] operations, string path, string method = "GET")
+    private static async Task<Answer> Send(
+        MockOperation[] operations,
+        string path,
+        string method = "GET",
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = WebApplication.CreateSlimBuilder();
         _ = builder.WebHost.UseTestServer();
         await using var app = builder.Build();
         _ = app.UseApiMocks(operations);
-        await app.StartAsync();
+        await app.StartAsync(cancellationToken: cancellationToken);
 
         var context = await app.GetTestServer()
-            .SendAsync(c =>
-            {
-                c.Request.Method = method;
-                c.Request.Path = path;
-            });
+            .SendAsync(
+                c =>
+                {
+                    c.Request.Method = method;
+                    c.Request.Path = path;
+                },
+                cancellationToken: cancellationToken
+            );
         using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
 
-        return new(context.Response.StatusCode, context.Response.ContentType, await reader.ReadToEndAsync());
+        return new(
+            context.Response.StatusCode,
+            context.Response.ContentType,
+            await reader.ReadToEndAsync(cancellationToken: cancellationToken)
+        );
     }
 
     private static string Get(string responses) => $"'/a': {{ 'get': {{ 'responses': {{ {responses} }} }} }}";
@@ -75,11 +90,17 @@ public class ResponseTests
     private static string Body(string media, string type = "application/json") =>
         Get($"'200': {{ 'description': 'ok', 'content': {{ '{type}': {{ {media} }} }} }}");
 
-    private static async Task<(string Body, string Diagnostics)> Value(string schema, string? schemas = null)
+    private static async Task<(string Body, string Diagnostics)> Value(
+        string schema,
+        string? schemas = null,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, diagnostics) = Compile(Body($"'schema': {schema}"), schemas);
 
-        return ((await Send(operations, "/a")).Body, diagnostics);
+        return ((await Send(operations, "/a", cancellationToken: cancellationToken)).Body, diagnostics);
     }
 
     [Test]
@@ -88,11 +109,18 @@ public class ResponseTests
     [Arguments("/files/v-{x}", "/files/{y}.json", "/files/v-1.json")]
     [Arguments("/files/{a}-{b}", "/files/{c}.json", "/files/1-2.json")]
     [Arguments("/{id}.json/x", "/a.{ext}/x", "/a.json/x")]
-    public async Task Ambiguous_paths_of_one_definition_serve_the_first(string first, string second, string request)
+    public async Task Ambiguous_paths_of_one_definition_serve_the_first(
+        string first,
+        string second,
+        string request,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, diagnostics) = Compile(Ambiguous(first, second));
 
-        var answer = await Send(operations, request);
+        var answer = await Send(operations, request, cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer).IsEqualTo(new Answer(201, null, ""));
         _ = await Assert.That(diagnostics).IsEqualTo("NAM0003");
@@ -103,11 +131,18 @@ public class ResponseTests
     [Arguments("/files/{name}.json", "/files/{name}", "/files/report")]
     [Arguments("/files/{x}.json", "/files/{x}.csv", "/files/a.csv")]
     [Arguments("/{a}/x-{b}", "/y-{c}/{d}", "/y-1/x-2")]
-    public async Task Paths_with_a_precedence_are_all_served(string first, string second, string request)
+    public async Task Paths_with_a_precedence_are_all_served(
+        string first,
+        string second,
+        string request,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, diagnostics) = Compile(Ambiguous(first, second));
 
-        var answer = await Send(operations, request);
+        var answer = await Send(operations, request, cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer.Status).IsBetween(201, 202);
         _ = await Assert.That(operations.Length).IsEqualTo(2);
@@ -115,8 +150,12 @@ public class ResponseTests
     }
 
     [Test]
-    public async Task Paths_with_the_same_signature_and_different_methods_are_all_served()
+    public async Task Paths_with_the_same_signature_and_different_methods_are_all_served(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, diagnostics) = Compile(
             "'/a/{digest}': { 'get': { 'parameters': [ { 'name': 'digest', 'in': 'path', 'required': true,"
                 + " 'schema': { 'type': 'string' } } ], 'responses': { '201': { 'description': 'd' } } } },"
@@ -124,9 +163,15 @@ public class ResponseTests
                 + " 'schema': { 'type': 'string' } } ], 'responses': { '202': { 'description': 'd' } } } }"
         );
 
-        _ = await Assert.That((await Send(operations, "/a/1")).Status).IsEqualTo(201);
-        _ = await Assert.That((await Send(operations, "/a/1", "DELETE")).Status).IsEqualTo(202);
-        _ = await Assert.That((await Send(operations, "/a/1", "PUT")).Status).IsEqualTo(405);
+        _ = await Assert
+            .That((await Send(operations, "/a/1", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(201);
+        _ = await Assert
+            .That((await Send(operations, "/a/1", "DELETE", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(202);
+        _ = await Assert
+            .That((await Send(operations, "/a/1", "PUT", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(405);
         _ = await Assert.That(diagnostics).IsEqualTo("");
     }
 
@@ -142,13 +187,19 @@ public class ResponseTests
     [Arguments("'503': {}, '404': {}", 404)]
     [Arguments("'5XX': {}, '4XX': {}", 400)]
     [Arguments("'204': {}", 204)]
-    public async Task Status_is_chosen_from_the_defined_responses(string responses, int status)
+    public async Task Status_is_chosen_from_the_defined_responses(
+        string responses,
+        int status,
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(responses);
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, _) = Compile(Get(responses.Replace("{}", "{ 'description': 'd' }", StringComparison.Ordinal)));
 
-        var answer = await Send(operations, "/a");
+        var answer = await Send(operations, "/a", cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer).IsEqualTo(new Answer(status, null, ""));
     }
@@ -160,13 +211,19 @@ public class ResponseTests
     [Arguments("'schema': { 'type': 'integer', 'default': 3, 'enum': [ 4 ] }", "3")]
     [Arguments("'schema': { 'type': 'integer', 'enum': [ 4, 5 ] }", "4")]
     [Arguments("'example': null, 'schema': { 'type': 'string', 'nullable': true }", "null")]
-    public async Task First_available_source_is_used(string media, string body)
+    public async Task First_available_source_is_used(
+        string media,
+        string body,
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(body);
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, _) = Compile(Body(media));
 
-        var answer = await Send(operations, "/a");
+        var answer = await Send(operations, "/a", cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer).IsEqualTo(new Answer(200, "application/json", Specs.Json(body)));
     }
@@ -203,11 +260,17 @@ public class ResponseTests
         "{'a':0,'x':{}}"
     )]
     [Arguments("{ 'type': 'object', 'additionalProperties': { 'type': 'string' } }", "{}")]
-    public async Task Values_are_generated_from_type_format_and_limits(string schema, string body)
+    public async Task Values_are_generated_from_type_format_and_limits(
+        string schema,
+        string body,
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(body);
 
-        var (value, diagnostics) = await Value(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (value, diagnostics) = await Value(schema, cancellationToken: cancellationToken);
 
         _ = await Assert.That(value).IsEqualTo(Specs.Json(body));
         _ = await Assert.That(diagnostics).IsEqualTo("");
@@ -227,35 +290,50 @@ public class ResponseTests
         string property,
         string required,
         string body,
-        string diagnostics
+        string diagnostics,
+        CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(body);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var schemas =
             $"'Other': {{ 'type': 'object' }}, 'Node': {{ 'type': 'object', 'required': [ {required} ],"
             + $" 'properties': {{ 'id': {{ 'type': 'integer' }}, {property} }} }}";
 
-        var result = await Value("{ '$ref': '#/components/schemas/Node' }", schemas);
+        var result = await Value(
+            "{ '$ref': '#/components/schemas/Node' }",
+            schemas,
+            cancellationToken: cancellationToken
+        );
 
         _ = await Assert.That(result).IsEqualTo((Specs.Json(body), diagnostics));
     }
 
     [Test]
-    public async Task Required_nullable_recursion_is_null()
+    public async Task Required_nullable_recursion_is_null(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         const string schemas =
             "'Node': { 'type': 'object', 'nullable': true, 'required': [ 'next' ],"
             + " 'properties': { 'next': { '$ref': '#/components/schemas/Node' } } }";
 
-        var result = await Value("{ '$ref': '#/components/schemas/Node' }", schemas);
+        var result = await Value(
+            "{ '$ref': '#/components/schemas/Node' }",
+            schemas,
+            cancellationToken: cancellationToken
+        );
 
         _ = await Assert.That(result).IsEqualTo((Specs.Json("{'next':null}"), ""));
     }
 
     [Test]
-    public async Task Exponential_and_endless_schemas_are_bounded()
+    public async Task Exponential_and_endless_schemas_are_bounded(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var wide = string.Join(
             ",",
             Enumerable
@@ -271,7 +349,7 @@ public class ResponseTests
 
         foreach (var (schema, schemas) in new[] { ("{ '$ref': '#/components/schemas/A0' }", wide), (deep, null) })
         {
-            var (value, diagnostics) = await Value(schema, schemas);
+            var (value, diagnostics) = await Value(schema, schemas, cancellationToken: cancellationToken);
 
             _ = await Assert.That(value.Length).IsLessThan(1_000_000);
             _ = await Assert.That(diagnostics).Contains("NAM0003");
@@ -282,9 +360,14 @@ public class ResponseTests
     [Arguments("{ 'type': 'string', 'minLength': -1 }")]
     [Arguments("{ 'type': 'number', 'minimum': 79228162514264337593543950335, 'exclusiveMinimum': true }")]
     [Arguments("{ 'type': 'integer', 'maximum': -79228162514264337593543950335, 'exclusiveMaximum': true }")]
-    public async Task Extreme_limits_do_not_break_the_generator(string schema)
+    public async Task Extreme_limits_do_not_break_the_generator(
+        string schema,
+        CancellationToken cancellationToken = default
+    )
     {
-        var (value, _) = await Value(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (value, _) = await Value(schema, cancellationToken: cancellationToken);
 
         _ = await Assert.That(value).IsNotEmpty();
     }
@@ -293,9 +376,14 @@ public class ResponseTests
     [Arguments("{ 'type': 'integer', 'minimum': 5, 'maximum': 4 }")]
     [Arguments("{ 'type': 'number', 'minimum': 1, 'maximum': 1, 'exclusiveMaximum': true }")]
     [Arguments("{ 'type': 'string', 'minLength': 5000 }")]
-    public async Task Value_which_cannot_follow_the_schema_is_a_warning(string schema)
+    public async Task Value_which_cannot_follow_the_schema_is_a_warning(
+        string schema,
+        CancellationToken cancellationToken = default
+    )
     {
-        var (_, diagnostics) = await Value(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (_, diagnostics) = await Value(schema, cancellationToken: cancellationToken);
 
         _ = await Assert.That(diagnostics).IsEqualTo("NAM0003");
     }
@@ -305,39 +393,57 @@ public class ResponseTests
     [Arguments("{ 'type': 'array', 'items': {}, 'default': {} }")]
     [Arguments("{ 'type': 'string', 'default': true }")]
     [Arguments("{ 'type': 'string', 'example': 1 }")]
-    public async Task Written_value_of_another_type_is_a_warning(string schema)
+    public async Task Written_value_of_another_type_is_a_warning(
+        string schema,
+        CancellationToken cancellationToken = default
+    )
     {
-        var (_, diagnostics) = await Value(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (_, diagnostics) = await Value(schema, cancellationToken: cancellationToken);
 
         _ = await Assert.That(diagnostics).IsEqualTo("NAM0013");
     }
 
     [Test]
-    public async Task Recursion_which_needs_items_has_no_value()
+    public async Task Recursion_which_needs_items_has_no_value(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         const string schemas =
             "'Tree': { 'type': 'array', 'minItems': 1, 'items': { '$ref': '#/components/schemas/Tree' } }";
 
-        var result = await Value("{ '$ref': '#/components/schemas/Tree' }", schemas);
+        var result = await Value(
+            "{ '$ref': '#/components/schemas/Tree' }",
+            schemas,
+            cancellationToken: cancellationToken
+        );
 
         _ = await Assert.That(result.Body).IsEqualTo("null");
         _ = await Assert.That(result.Diagnostics).Contains("NAM0003");
     }
 
     [Test]
-    public async Task Pattern_without_example_is_a_warning()
+    public async Task Pattern_without_example_is_a_warning(CancellationToken cancellationToken = default)
     {
-        var result = await Value("{ 'type': 'string', 'pattern': '^[0-9]+$' }");
-        var (_, none) = await Value("{ 'type': 'string', 'pattern': '^[0-9]+$', 'example': '1' }");
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var result = await Value("{ 'type': 'string', 'pattern': '^[0-9]+$' }", cancellationToken: cancellationToken);
+        var (_, none) = await Value(
+            "{ 'type': 'string', 'pattern': '^[0-9]+$', 'example': '1' }",
+            cancellationToken: cancellationToken
+        );
 
         _ = await Assert.That(result).IsEqualTo((Specs.Json("'string'"), "NAM0003"));
         _ = await Assert.That(none).IsEqualTo("");
     }
 
     [Test]
-    public async Task Example_of_another_type_is_sent_with_a_warning()
+    public async Task Example_of_another_type_is_sent_with_a_warning(CancellationToken cancellationToken = default)
     {
-        var result = await Value("{ 'type': 'integer', 'example': 'x' }");
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var result = await Value("{ 'type': 'integer', 'example': 'x' }", cancellationToken: cancellationToken);
 
         _ = await Assert.That(result).IsEqualTo((Specs.Json("'x'"), "NAM0013"));
     }
@@ -354,12 +460,15 @@ public class ResponseTests
         string mediaType,
         string media,
         string contentType,
-        string body
+        string body,
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, _) = Compile(Body(media, mediaType));
 
-        var answer = await Send(operations, "/a");
+        var answer = await Send(operations, "/a", cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer).IsEqualTo(new Answer(200, contentType, body));
     }
@@ -369,11 +478,20 @@ public class ResponseTests
     [Arguments("text/plain; charset=\\\"utf-8\\\"", "Grüße", "text/plain; charset=\"utf-8\"")]
     [Arguments("text/plain; charset=us-ascii", "plain", "text/plain; charset=us-ascii")]
     [Arguments("text/plain; a=\\\"charset=x\\\"", "x", "text/plain; a=\"charset=x\"; charset=utf-8")]
-    public async Task Charset_which_agrees_with_the_body_is_kept(string mediaType, string example, string contentType)
+    public async Task Charset_which_agrees_with_the_body_is_kept(
+        string mediaType,
+        string example,
+        string contentType,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, diagnostics) = Compile(Body($"'example': '{example}'", mediaType));
 
-        _ = await Assert.That(await Send(operations, "/a")).IsEqualTo(new Answer(200, contentType, example));
+        _ = await Assert
+            .That(await Send(operations, "/a", cancellationToken: cancellationToken))
+            .IsEqualTo(new Answer(200, contentType, example));
         _ = await Assert.That(diagnostics).IsEqualTo("");
     }
 
@@ -385,12 +503,15 @@ public class ResponseTests
     public async Task Other_charset_is_replaced_by_utf8_with_a_warning(
         string mediaType,
         string example,
-        string contentType
+        string contentType,
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, diagnostics) = Compile(Body($"'example': '{example}'", mediaType));
 
-        var answer = await Send(operations, "/a");
+        var answer = await Send(operations, "/a", cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer.ContentType).IsEqualTo(contentType);
         _ = await Assert.That(answer.Body).Contains(example!);
@@ -398,8 +519,10 @@ public class ResponseTests
     }
 
     [Test]
-    public async Task Json_is_preferred_over_other_media_types()
+    public async Task Json_is_preferred_over_other_media_types(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, _) = Compile(
             Get(
                 "'200': { 'description': 'ok', 'content': { 'text/plain': { 'example': 't' },"
@@ -407,7 +530,7 @@ public class ResponseTests
             )
         );
 
-        _ = await Assert.That((await Send(operations, "/a")).Body).IsEqualTo("1");
+        _ = await Assert.That((await Send(operations, "/a", cancellationToken: cancellationToken)).Body).IsEqualTo("1");
     }
 
     [Test]
@@ -415,11 +538,18 @@ public class ResponseTests
     [Arguments("text/plain; a=\\u00e9")]
     [Arguments("nonsense")]
     [Arguments("application/xml")]
-    public async Task Unusable_content_type_sends_no_body(string mediaType)
+    public async Task Unusable_content_type_sends_no_body(
+        string mediaType,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (operations, diagnostics) = Compile(Body("'example': 'x'", mediaType));
 
-        _ = await Assert.That(await Send(operations, "/a")).IsEqualTo(new Answer(200, null, ""));
+        _ = await Assert
+            .That(await Send(operations, "/a", cancellationToken: cancellationToken))
+            .IsEqualTo(new Answer(200, null, ""));
         _ = await Assert.That(diagnostics).Contains("NAM0003");
     }
 
@@ -431,17 +561,28 @@ public class ResponseTests
     [Arguments("/a:b/[x]/~", "", "/a:b/[x]/~")]
     [Arguments("/{p}/x", "/{tenant}", "/t/1/x")]
     [Arguments("/", "", "/")]
-    public async Task Path_becomes_a_route_with_the_same_meaning(string path, string basePath, string request)
+    public async Task Path_becomes_a_route_with_the_same_meaning(
+        string path,
+        string basePath,
+        string request,
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(basePath);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var (operations, _) = Compile(
             $"'{path}': {{ 'get': {{ 'responses': {{ '202': {{ 'description': 'ok' }} }} }} }}",
             extra: basePath.Length == 0 ? "" : $"'servers': [ {{ 'url': '{basePath}' }} ],"
         );
 
-        _ = await Assert.That((await Send(operations, request)).Status).IsEqualTo(202);
-        _ = await Assert.That((await Send(operations, request + "/more")).Status).IsEqualTo(404);
+        _ = await Assert
+            .That((await Send(operations, request, cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(202);
+        _ = await Assert
+            .That((await Send(operations, request + "/more", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(404);
     }
 
     [Test]
@@ -468,13 +609,17 @@ public class ResponseTests
     }
 
     [Test]
-    public async Task Same_route_twice_is_mapped_once()
+    public async Task Same_route_twice_is_mapped_once(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         const string ok = "{ 'get': { 'responses': { '200': { 'description': 'ok' } } } }";
 
         var (operations, diagnostics) = Compile($"'/a/{{x}}': {ok}, '/A/{{y}}': {ok}");
 
-        _ = await Assert.That((await Send(operations, "/a/1")).Status).IsEqualTo(200);
+        _ = await Assert
+            .That((await Send(operations, "/a/1", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(200);
         _ = await Assert.That(diagnostics).IsEqualTo("NAM0003");
     }
 

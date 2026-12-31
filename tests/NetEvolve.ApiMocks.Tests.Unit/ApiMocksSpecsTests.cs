@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -38,8 +39,10 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     }
 
     [Before(Test)]
-    public async Task Start()
+    public async Task Start(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = WebApplication.CreateSlimBuilder();
         _ = builder.WebHost.UseUrls("http://127.0.0.1:0");
         _server = builder.Build();
@@ -48,7 +51,7 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
             _requests++;
             return _respond(context);
         });
-        await _server.StartAsync();
+        await _server.StartAsync(cancellationToken: cancellationToken);
         _address = _server.Urls.First();
     }
 
@@ -82,8 +85,12 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     }
 
     [Test]
-    public async Task Update_stores_copy_and_lock_and_the_build_accepts_them_offline()
+    public async Task Update_stores_copy_and_lock_and_the_build_accepts_them_offline(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         Serve(context =>
         {
             context.Response.Headers.ETag = "\"v1\"";
@@ -95,7 +102,9 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
         var build = Run(update: false);
 
         _ = await Assert.That(update.Log.Errors).IsEqualTo("");
-        _ = await Assert.That(await File.ReadAllTextAsync(Copy("Payments.json"))).IsEqualTo(Json);
+        _ = await Assert
+            .That(await File.ReadAllTextAsync(Copy("Payments.json"), cancellationToken: cancellationToken))
+            .IsEqualTo(Json);
         _ = await Assert.That(Lock).Contains("\"sha256\"").And.Contains("v1").And.Contains(_address + "/openapi.json");
         _ = await Assert.That(build.Success && !build.Task.Warned).IsTrue();
         _ = await Assert.That(_requests).IsEqualTo(requests);
@@ -115,10 +124,14 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     }
 
     [Test]
-    public async Task A_file_which_the_update_did_not_create_is_not_deleted()
+    public async Task A_file_which_the_update_did_not_create_is_not_deleted(
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         _ = Directory.CreateDirectory(Path.Combine(_project, "specs"));
-        await File.WriteAllTextAsync(Copy("Payments.yaml"), "handwritten");
+        await File.WriteAllTextAsync(Copy("Payments.yaml"), "handwritten", cancellationToken: cancellationToken);
 
         _ = Run(update: true);
 
@@ -185,8 +198,10 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     }
 
     [Test]
-    public async Task Stored_etag_is_sent_and_304_keeps_the_copy()
+    public async Task Stored_etag_is_sent_and_304_keeps_the_copy(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var conditions = new List<string>();
         Serve(context =>
         {
@@ -208,18 +223,22 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
 
         _ = await Assert.That(second.Log.Errors).IsEqualTo("");
         _ = await Assert.That(string.Join("|", conditions)).IsEqualTo("|W/\"v1\"");
-        _ = await Assert.That(await File.ReadAllTextAsync(Copy("Payments.json"))).IsEqualTo(Json);
+        _ = await Assert
+            .That(await File.ReadAllTextAsync(Copy("Payments.json"), cancellationToken: cancellationToken))
+            .IsEqualTo(Json);
         _ = await Assert.That(Lock).IsEqualTo(before);
 
         // An edited or missing copy, or another URL, has to be loaded again.
-        await File.AppendAllTextAsync(Copy("Payments.json"), " ");
+        await File.AppendAllTextAsync(Copy("Payments.json"), " ", cancellationToken: cancellationToken);
         _ = Run(update: true);
         File.Delete(Copy("Payments.json"));
         _ = Run(update: true);
         _ = Run(update: true, url: _address + "/v2/openapi.json");
 
         _ = await Assert.That(string.Join("|", conditions.Skip(2))).IsEqualTo("||");
-        _ = await Assert.That(await File.ReadAllTextAsync(Copy("Payments.json"))).IsEqualTo(Json);
+        _ = await Assert
+            .That(await File.ReadAllTextAsync(Copy("Payments.json"), cancellationToken: cancellationToken))
+            .IsEqualTo(Json);
     }
 
     [Test]
@@ -241,8 +260,10 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     [Arguments("{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\"")]
     [Arguments("{\"name\":\"something else\"}")]
     [Arguments("")]
-    public async Task Invalid_download_keeps_the_old_copy(string body)
+    public async Task Invalid_download_keeps_the_old_copy(string body, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         _ = Run(update: true);
         var before = Lock;
         Serve(context => context.Response.WriteAsync(body));
@@ -251,7 +272,9 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
 
         _ = await Assert.That(update.Success).IsFalse();
         _ = await Assert.That(update.Log.Errors).Contains("NAM1008");
-        _ = await Assert.That(await File.ReadAllTextAsync(Copy("Payments.json"))).IsEqualTo(Json);
+        _ = await Assert
+            .That(await File.ReadAllTextAsync(Copy("Payments.json"), cancellationToken: cancellationToken))
+            .IsEqualTo(Json);
         _ = await Assert.That(Lock).IsEqualTo(before);
         _ = await Assert.That(Directory.GetFiles(Path.Combine(_project, "specs")).Length).IsEqualTo(2);
     }
@@ -291,13 +314,19 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     }
 
     [Test]
-    public async Task Edited_copy_warns_but_line_endings_do_not()
+    public async Task Edited_copy_warns_but_line_endings_do_not(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         Serve(context => context.Response.WriteAsync(Yaml));
         _ = Run(update: true);
-        await File.WriteAllTextAsync(Copy("Payments.yaml"), Yaml.Replace("\n", "\r\n", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(
+            Copy("Payments.yaml"),
+            Yaml.Replace("\n", "\r\n", StringComparison.Ordinal),
+            cancellationToken: cancellationToken
+        );
         var checkout = Run(update: false);
-        await File.AppendAllTextAsync(Copy("Payments.yaml"), "# edited\n");
+        await File.AppendAllTextAsync(Copy("Payments.yaml"), "# edited\n", cancellationToken: cancellationToken);
         var edited = Run(update: false);
 
         _ = await Assert.That(checkout.Task.Warned).IsFalse();
@@ -485,10 +514,12 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     }
 
     [Test]
-    public async Task Broken_lock_file_fails_without_being_overwritten()
+    public async Task Broken_lock_file_fails_without_being_overwritten(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         _ = Directory.CreateDirectory(Path.Combine(_project, "specs"));
-        await File.WriteAllTextAsync(Copy("apimocks.lock.json"), "<<<<<<< HEAD");
+        await File.WriteAllTextAsync(Copy("apimocks.lock.json"), "<<<<<<< HEAD", cancellationToken: cancellationToken);
 
         var update = Run(update: true);
 

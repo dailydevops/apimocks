@@ -5,14 +5,17 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 
 public class DocumentationTests
 {
     [Test]
-    public async Task Every_diagnostic_is_documented()
+    public async Task Every_diagnostic_is_documented(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var root = new DirectoryInfo(AppContext.BaseDirectory);
 
         while (!File.Exists(Path.Combine(root!.FullName, "ApiMocks.slnx")))
@@ -32,7 +35,10 @@ public class DocumentationTests
                     .Select(match => match.Value)
             )
             .Distinct(StringComparer.Ordinal);
-        var documentation = await File.ReadAllTextAsync(Path.Combine(root.FullName, "docs", "diagnostics.md"));
+        var documentation = await File.ReadAllTextAsync(
+            Path.Combine(root.FullName, "docs", "diagnostics.md"),
+            cancellationToken: cancellationToken
+        );
 
         var missing = ids.Where(id => !documentation.Contains($"## {id}", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal);

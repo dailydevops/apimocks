@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -42,34 +43,56 @@ public class UseApiMocksTests
         string path,
         int status,
         string body,
-        string? error
+        string? error,
+        CancellationToken cancellationToken = default
     )
     {
-        await using var app = await StartAsync(builder => builder.WebHost.UseTestServer(), Operations);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var app = await StartAsync(
+            builder => builder.WebHost.UseTestServer(),
+            Operations,
+            cancellationToken
+        );
 
         var context = await app.GetTestServer()
-            .SendAsync(c =>
-            {
-                c.Connection.LocalPort = port;
-                c.Request.Method = method;
-                c.Request.Path = path;
-            });
+            .SendAsync(
+                c =>
+                {
+                    c.Connection.LocalPort = port;
+                    c.Request.Method = method;
+                    c.Request.Path = path;
+                },
+                cancellationToken: cancellationToken
+            );
 
         using var reader = new System.IO.StreamReader(context.Response.Body);
         using var assert = Assert.Multiple();
         _ = await Assert.That(context.Response.StatusCode).IsEqualTo(status);
-        _ = await Assert.That(await reader.ReadToEndAsync()).IsEqualTo(body);
+        _ = await Assert.That(await reader.ReadToEndAsync(cancellationToken: cancellationToken)).IsEqualTo(body);
         _ = await Assert.That((string?)context.Response.Headers["X-Mock-Error"]).IsEqualTo(error);
     }
 
     [Test]
-    public async Task Request_InProcessWithoutLocalPort_UsesAllOperations()
+    public async Task Request_InProcessWithoutLocalPort_UsesAllOperations(CancellationToken cancellationToken = default)
     {
-        await using var app = await StartAsync(builder => builder.WebHost.UseTestServer(), Operations);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var app = await StartAsync(
+            builder => builder.WebHost.UseTestServer(),
+            Operations,
+            cancellationToken
+        );
         using var client = app.GetTestClient();
 
-        var order = await client.GetStringAsync(new Uri("/v1/orders/1", UriKind.Relative));
-        var payments = await client.GetStringAsync(new Uri("/v2/payments", UriKind.Relative));
+        var order = await client.GetStringAsync(
+            new Uri("/v1/orders/1", UriKind.Relative),
+            cancellationToken: cancellationToken
+        );
+        var payments = await client.GetStringAsync(
+            new Uri("/v2/payments", UriKind.Relative),
+            cancellationToken: cancellationToken
+        );
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(order).IsEqualTo("order");
@@ -77,21 +100,26 @@ public class UseApiMocksTests
     }
 
     [Test]
-    public async Task Request_HostHeaderNamesOtherPort_LocalPortDecides()
+    public async Task Request_HostHeaderNamesOtherPort_LocalPortDecides(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var first = FreePort();
         var second = FreePort();
         await using var app = await StartAsync(
             builder => builder.WebHost.UseUrls($"http://127.0.0.1:{first}", $"http://127.0.0.1:{second}"),
-            [Operation(first, "GET", "/name", "first"), Operation(second, "GET", "/name", "second")]
+            [Operation(first, "GET", "/name", "first"), Operation(second, "GET", "/name", "second")],
+            cancellationToken
         );
         using var client = new HttpClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"http://127.0.0.1:{first}/name"));
         request.Headers.Host = $"127.0.0.1:{second}";
 
-        using var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
 
-        _ = await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo("first");
+        _ = await Assert
+            .That(await response.Content.ReadAsStringAsync(cancellationToken: cancellationToken))
+            .IsEqualTo("first");
     }
 
     [Test]
@@ -113,14 +141,17 @@ public class UseApiMocksTests
 
     private static async Task<WebApplication> StartAsync(
         Action<WebApplicationBuilder> configure,
-        MockOperation[] operations
+        MockOperation[] operations,
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = WebApplication.CreateSlimBuilder();
         configure(builder);
         var app = builder.Build();
         _ = app.UseApiMocks(operations.AsEnumerable());
-        await app.StartAsync();
+        await app.StartAsync(cancellationToken: cancellationToken);
         return app;
     }
 

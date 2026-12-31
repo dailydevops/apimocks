@@ -2,6 +2,7 @@ namespace NetEvolve.ApiMocks.Runtime.Tests.Unit;
 
 using System;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -44,7 +45,8 @@ public class BehaviorFilterTests
         int post,
         int put,
         int patch,
-        int delete
+        int delete,
+        CancellationToken cancellationToken = default
     ) =>
         await AssertAsync(
             mock =>
@@ -58,21 +60,32 @@ public class BehaviorFilterTests
                         _ => mock.Delete,
                     }
                 ).Parameters<long>(p => p.Path == "/orders/{id}"),
-            [get, post, put, patch, delete, 200]
+            [get, post, put, patch, delete, 200],
+            cancellationToken: cancellationToken
         );
 
     [Test]
-    public async Task Filter_ByPath_CoversAllItsMethods() =>
-        await AssertAsync(mock => mock.Parameters<long>(p => p.Path == "/orders/{id}"), [400, 400, 400, 400, 400, 200]);
+    public async Task Filter_ByPath_CoversAllItsMethods(CancellationToken cancellationToken = default) =>
+        await AssertAsync(
+            mock => mock.Parameters<long>(p => p.Path == "/orders/{id}"),
+            [400, 400, 400, 400, 400, 200],
+            cancellationToken: cancellationToken
+        );
 
     // Expected is the status of the ID 0 per entry of Operations.
-    private static async Task AssertAsync(Func<MockBehaviorBuilder, MockParameterRule<long>> rule, int[] expected)
+    private static async Task AssertAsync(
+        Func<MockBehaviorBuilder, MockParameterRule<long>> rule,
+        int[] expected,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var builder = WebApplication.CreateSlimBuilder();
         _ = builder.WebHost.UseTestServer();
         await using var app = builder.Build();
         _ = app.UseApiMocks(Operations, [], null, [new(new PositiveIds(rule))], Operations);
-        await app.StartAsync();
+        await app.StartAsync(cancellationToken: cancellationToken);
         using var client = app.GetTestClient();
 
         using var assert = Assert.Multiple();
@@ -85,7 +98,7 @@ public class BehaviorFilterTests
             {
                 var uri = new Uri(path.Replace("{id}", id, StringComparison.Ordinal), UriKind.Relative);
                 using var request = new HttpRequestMessage(new HttpMethod(method), uri);
-                using var response = await client.SendAsync(request);
+                using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
 
                 _ = await Assert.That((int)response.StatusCode).IsEqualTo(status);
             }

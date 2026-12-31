@@ -5,12 +5,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-/// <summary>One mocked route of a definition.</summary>
-/// <param name="Method">Upper case HTTP method.</param>
-/// <param name="Path">Route pattern including the base path.</param>
-/// <param name="Pointer">JSON pointer to the operation.</param>
-internal sealed record ApiRoute(string Method, string Path, string Pointer);
-
 /// <summary>Finds routes which answer the same request, as ASP.NET Core matches them.</summary>
 internal static class RouteConflicts
 {

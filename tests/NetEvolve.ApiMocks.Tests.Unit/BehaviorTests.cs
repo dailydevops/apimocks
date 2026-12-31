@@ -105,23 +105,33 @@ public class BehaviorTests
         return Assembly.Load(stream.ToArray());
     }
 
-    private static Task<MockHost> StartAsync(Assembly assembly, string definition = "shop", string? scenario = null)
+    private static Task<MockHost> StartAsync(
+        Assembly assembly,
+        string definition = "shop",
+        string? scenario = null,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var mock = assembly.GetType($"Shop.Mocks.{definition}.{definition}Mock", true)!;
 
         return (Task<MockHost>)
             typeof(MockHost)
                 .GetMethod(nameof(MockHost.StartAsync))!
                 .MakeGenericMethod(mock)
-                .Invoke(null, [scenario, default(CancellationToken)])!;
+                .Invoke(null, [scenario, cancellationToken])!;
     }
 
     private static async Task<(int Status, string? Error, string Body)> GetAsync(
         MockHost host,
         string path,
-        string? tenant = null
+        string? tenant = null,
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         using var client = host.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
 
@@ -130,12 +140,16 @@ public class BehaviorTests
             request.Headers.Add("X-Tenant-Id", tenant);
         }
 
-        using var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
 
         return (
             (int)response.StatusCode,
             response.Headers.TryGetValues("X-Mock-Error", out var errors) ? string.Join(",", errors) : null,
-            (await response.Content.ReadAsStringAsync()).Replace("\\u0027", "'", StringComparison.Ordinal)
+            (await response.Content.ReadAsStringAsync(cancellationToken: cancellationToken)).Replace(
+                "\\u0027",
+                "'",
+                StringComparison.Ordinal
+            )
         );
     }
 
@@ -145,11 +159,18 @@ public class BehaviorTests
     [Arguments("/items/1?relatedId=5&relatedId=-7", null, "query parameter 'relatedId'")]
     [Arguments("/items/1", "5,0", "header parameter 'X-Tenant-Id'")]
     [Arguments("/orders/-3", null, "path parameter 'id'")]
-    public async Task Behavior_RejectsInEveryLocation(string path, string? tenant, string parameter)
+    public async Task Behavior_RejectsInEveryLocation(
+        string path,
+        string? tenant,
+        string parameter,
+        CancellationToken cancellationToken = default
+    )
     {
-        await using var host = await StartAsync(Load(PositiveIds));
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var response = await GetAsync(host, path, tenant);
+        await using var host = await StartAsync(Load(PositiveIds), cancellationToken: cancellationToken);
+
+        var response = await GetAsync(host, path, tenant, cancellationToken: cancellationToken);
 
         _ = await Assert
             .That(response)
@@ -160,11 +181,17 @@ public class BehaviorTests
     [Arguments("/items/1", null)]
     [Arguments("/items/1?ownerId=2&relatedId=3&relatedId=4&name=0&ratio=0", "5,6")]
     [Arguments("/orders/1", null)]
-    public async Task Behavior_AcceptsOtherValues(string path, string? tenant)
+    public async Task Behavior_AcceptsOtherValues(
+        string path,
+        string? tenant,
+        CancellationToken cancellationToken = default
+    )
     {
-        await using var host = await StartAsync(Load(PositiveIds));
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var (status, error, _) = await GetAsync(host, path, tenant);
+        await using var host = await StartAsync(Load(PositiveIds), cancellationToken: cancellationToken);
+
+        var (status, error, _) = await GetAsync(host, path, tenant, cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(status).IsEqualTo(200);
@@ -176,8 +203,15 @@ public class BehaviorTests
     [Arguments("IshopBehavior", 400, 200)]
     [Arguments("IbillingBehavior", 200, 400)]
     [Arguments("IshopBehavior, IbillingBehavior", 400, 400)]
-    public async Task Behavior_AppliesToTheDefinitionsOfItsInterfaces(string interfaces, int shop, int billing)
+    public async Task Behavior_AppliesToTheDefinitionsOfItsInterfaces(
+        string interfaces,
+        int shop,
+        int billing,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var assembly = Load(
             $$"""
             [MockBehavior]
@@ -188,17 +222,23 @@ public class BehaviorTests
             }
             """
         );
-        await using var first = await StartAsync(assembly);
-        await using var second = await StartAsync(assembly, "billing");
+        await using var first = await StartAsync(assembly, cancellationToken: cancellationToken);
+        await using var second = await StartAsync(assembly, "billing", cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
-        _ = await Assert.That((await GetAsync(first, "/orders/0")).Status).IsEqualTo(shop);
-        _ = await Assert.That((await GetAsync(second, "/invoices/0")).Status).IsEqualTo(billing);
+        _ = await Assert
+            .That((await GetAsync(first, "/orders/0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(shop);
+        _ = await Assert
+            .That((await GetAsync(second, "/invoices/0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(billing);
     }
 
     [Test]
-    public async Task Behavior_LimitedToOneOperation()
+    public async Task Behavior_LimitedToOneOperation(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var assembly = Load(
             """
             [MockBehavior]
@@ -210,16 +250,22 @@ public class BehaviorTests
             }
             """
         );
-        await using var host = await StartAsync(assembly);
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
-        _ = await Assert.That((await GetAsync(host, "/orders/0")).Status).IsEqualTo(400);
-        _ = await Assert.That((await GetAsync(host, "/items/0")).Status).IsEqualTo(200);
+        _ = await Assert
+            .That((await GetAsync(host, "/orders/0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(400);
+        _ = await Assert
+            .That((await GetAsync(host, "/items/0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(200);
     }
 
     [Test]
-    public async Task Behavior_WithOwnStatusAndBody()
+    public async Task Behavior_WithOwnStatusAndBody(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         await using var host = await StartAsync(
             Load(
                 """
@@ -231,17 +277,20 @@ public class BehaviorTests
                             .RejectWhen(id => id < 1, 404, "text/plain", "nothing there");
                 }
                 """
-            )
+            ),
+            cancellationToken: cancellationToken
         );
 
-        var response = await GetAsync(host, "/orders/0");
+        var response = await GetAsync(host, "/orders/0", cancellationToken: cancellationToken);
 
         _ = await Assert.That(response).IsEqualTo((404, "invalid-request", "nothing there"));
     }
 
     [Test]
-    public async Task Behavior_TypesMatchTheValuesTheyCanHold()
+    public async Task Behavior_TypesMatchTheValuesTheyCanHold(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var assembly = Load(
             """
             [MockBehavior]
@@ -257,20 +306,34 @@ public class BehaviorTests
             }
             """
         );
-        await using var host = await StartAsync(assembly);
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
-        _ = await Assert.That((await GetAsync(host, "/items/7?ownerId=1")).Status).IsEqualTo(200);
-        _ = await Assert.That((await GetAsync(host, "/items/1?ownerId=7")).Body).Contains("int");
-        _ = await Assert.That((await GetAsync(host, "/items/8")).Body).Contains("double");
-        _ = await Assert.That((await GetAsync(host, "/items/1?ratio=8.0")).Body).Contains("double");
-        _ = await Assert.That((await GetAsync(host, "/items/9")).Status).IsEqualTo(200);
-        _ = await Assert.That((await GetAsync(host, "/items/1?name=9")).Body).Contains("string");
+        _ = await Assert
+            .That((await GetAsync(host, "/items/7?ownerId=1", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(200);
+        _ = await Assert
+            .That((await GetAsync(host, "/items/1?ownerId=7", cancellationToken: cancellationToken)).Body)
+            .Contains("int");
+        _ = await Assert
+            .That((await GetAsync(host, "/items/8", cancellationToken: cancellationToken)).Body)
+            .Contains("double");
+        _ = await Assert
+            .That((await GetAsync(host, "/items/1?ratio=8.0", cancellationToken: cancellationToken)).Body)
+            .Contains("double");
+        _ = await Assert
+            .That((await GetAsync(host, "/items/9", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(200);
+        _ = await Assert
+            .That((await GetAsync(host, "/items/1?name=9", cancellationToken: cancellationToken)).Body)
+            .Contains("string");
     }
 
     [Test]
-    public async Task Behavior_RunsAfterValidationAndBeforeScenarios()
+    public async Task Behavior_RunsAfterValidationAndBeforeScenarios(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var assembly = Load(
             PositiveIds
                 + """
@@ -282,17 +345,25 @@ public class BehaviorTests
                 }
                 """
         );
-        await using var host = await StartAsync(assembly, scenario: "teapot");
+        await using var host = await StartAsync(assembly, scenario: "teapot", cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
-        _ = await Assert.That((await GetAsync(host, "/orders/1")).Status).IsEqualTo(418);
-        _ = await Assert.That((await GetAsync(host, "/orders/0")).Status).IsEqualTo(400);
-        _ = await Assert.That((await GetAsync(host, "/orders/x")).Body).Contains("expected an integer");
+        _ = await Assert
+            .That((await GetAsync(host, "/orders/1", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(418);
+        _ = await Assert
+            .That((await GetAsync(host, "/orders/0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(400);
+        _ = await Assert
+            .That((await GetAsync(host, "/orders/x", cancellationToken: cancellationToken)).Body)
+            .Contains("expected an integer");
     }
 
     [Test]
-    public async Task Behavior_MatchesParametersOnceAtStartup()
+    public async Task Behavior_MatchesParametersOnceAtStartup(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var assembly = Load(
             """
             [MockBehavior]
@@ -306,11 +377,11 @@ public class BehaviorTests
             """
         );
         var calls = assembly.GetType("Counting", true)!.GetField("Calls")!;
-        await using var host = await StartAsync(assembly);
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
         var atStartup = (int)calls.GetValue(null)!;
 
-        _ = await GetAsync(host, "/orders/1");
-        _ = await GetAsync(host, "/orders/1");
+        _ = await GetAsync(host, "/orders/1", cancellationToken: cancellationToken);
+        _ = await GetAsync(host, "/orders/1", cancellationToken: cancellationToken);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(atStartup).IsGreaterThan(0);
@@ -362,13 +433,24 @@ public class BehaviorTests
     [Arguments(
         "[MockBehavior] public sealed class B : IMockBehavior { private B() { } public void Configure(MockBehaviorBuilder m) { } }"
     )]
-    public async Task Generate_InvalidBehavior_ReportsDiagnostic(string code)
+    public async Task Generate_InvalidBehavior_ReportsDiagnostic(
+        string code,
+        CancellationToken cancellationToken = default
+    )
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, diagnostics) = Generate(code);
 
         using var assert = Assert.Multiple();
         _ = await Assert.That(diagnostics).IsEqualTo("NAM0014");
-        _ = await Assert.That(compiled.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)).IsFalse();
+        _ = await Assert
+            .That(
+                compiled
+                    .GetDiagnostics(cancellationToken: cancellationToken)
+                    .Any(d => d.Severity == DiagnosticSeverity.Error)
+            )
+            .IsFalse();
     }
 
     [Test]
@@ -382,12 +464,20 @@ public class BehaviorTests
     }
 
     [Test]
-    public async Task EntryPoint_PassesBehaviors()
+    public async Task EntryPoint_PassesBehaviors(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var (compiled, _) = Generate(PositiveIds, "Standalone");
 
         using var assert = Assert.Multiple();
-        _ = await Assert.That(compiled.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)).IsFalse();
+        _ = await Assert
+            .That(
+                compiled
+                    .GetDiagnostics(cancellationToken: cancellationToken)
+                    .Any(d => d.Severity == DiagnosticSeverity.Error)
+            )
+            .IsFalse();
         _ = await Assert
             .That(string.Join("\n", compiled.SyntaxTrees.Select(tree => tree.ToString())))
             .Contains("ApiMocksBehaviors.Create(), operations)");

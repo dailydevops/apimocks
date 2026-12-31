@@ -3,6 +3,7 @@ namespace NetEvolve.ApiMocks.Tests.Unit;
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 public class ConflictTests
@@ -111,11 +112,13 @@ public class ConflictTests
     }
 
     [Test]
-    public async Task Error_names_both_locations()
+    public async Task Error_names_both_locations(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var result = Harness
             .Driver([Orders(Document("/orders/{id}")), Payments(Document("/orders/search"))])
-            .RunGenerators(Harness.Compilation)
+            .RunGenerators(Harness.Compilation, cancellationToken: cancellationToken)
             .GetRunResult();
 
         _ = await Assert
