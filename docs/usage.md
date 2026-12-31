@@ -255,7 +255,16 @@ public sealed class PositiveIds : IOrdersBehavior, IPaymentsBehavior
 }
 ```
 
-One operation is selected in the filter: `p => p.Operation == "GetOrder" && p.Name == "id"`.
+`Get`, `Post`, `Put`, `Patch` and `Delete` limit a rule to one HTTP method. The filter sees `Operation`, `Method` (upper case), `Path` (as in the definition, with
+base path), `Name` and `Location` of each parameter:
+
+```csharp
+// Creating with POST and reading with GET have different rules.
+mock.Get.Parameters<long>(p => p.Name == "id").RejectWhen(id => id < 1, "must be 1 or greater");
+mock.Post.Parameters<long>(p => p.Name == "id").RejectWhen(id => id < 1000, "must be 1000 or greater");
+```
+
+One operation: `p => p.Operation == "GetOrder" && p.Name == "id"`.
 
 ## Tests
 

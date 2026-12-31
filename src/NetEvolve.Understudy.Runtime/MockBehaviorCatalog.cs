@@ -91,7 +91,13 @@ internal sealed class MockBehaviorCatalog
 
             foreach (var parameter in operation.Parameters)
             {
-                var concerned = new MockBehaviorParameter(key[(dot + 1)..], parameter.Name, parameter.Location);
+                var concerned = new MockBehaviorParameter(
+                    key[(dot + 1)..],
+                    operation.Method,
+                    operation.Path,
+                    parameter.Name,
+                    parameter.Location
+                );
 
                 if (rule.Bind(concerned, parameter) is not { } check)
                 {
