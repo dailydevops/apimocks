@@ -101,6 +101,30 @@ public static class MockRequest
         return values;
     }
 
+    /// <summary>
+    /// What the predicates of <c>When</c> see, created once per request and shared by all rules which are tried.
+    /// </summary>
+    /// <typeparam name="T">Type of the generated class, one per operation.</typeparam>
+    /// <param name="context">Current request.</param>
+    /// <param name="create">Reads the request, called for the first rule only.</param>
+    /// <returns>The instance of this request.</returns>
+    public static T Once<T>(HttpContext context, Func<HttpContext, T> create)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(create);
+
+        if (context.Features.Get<T>() is { } existing)
+        {
+            return existing;
+        }
+
+        var created = create(context);
+        context.Features.Set(created);
+
+        return created;
+    }
+
     /// <summary>The body of an accepted request without byte order mark, empty without one.</summary>
     /// <param name="context">Current request.</param>
     public static ReadOnlyMemory<byte> Body(HttpContext context)

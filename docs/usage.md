@@ -193,6 +193,7 @@ The builder has one member per operation, named after the `operationId` (without
 
 - `When(...)` restricts a rule to matching requests. The request has the path, query and header parameters and the body.
   Rules with `When` are tried in the order written, the rule without applies if none matches.
+  All rules of a request see the same request object, so do not change it or its body in a predicate.
 - `Delay(TimeSpan.FromSeconds(30))` waits before the response; without a `Respond...` it delays the one of the
   definition.
 - `RespondRaw(status, contentType, body)` sends anything, also what the definition does not allow.
