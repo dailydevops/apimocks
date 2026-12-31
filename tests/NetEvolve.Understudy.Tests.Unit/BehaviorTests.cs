@@ -173,9 +173,9 @@ public class BehaviorTests
 
     [Test]
     [Arguments("IMockBehavior", 400, 400)]
-    [Arguments("IshopBehavior", 400, 200)]
-    [Arguments("IbillingBehavior", 200, 400)]
-    [Arguments("IshopBehavior, IbillingBehavior", 400, 400)]
+    [Arguments("IshopMockBehavior", 400, 200)]
+    [Arguments("IbillingMockBehavior", 200, 400)]
+    [Arguments("IshopMockBehavior, IbillingMockBehavior", 400, 400)]
     public async Task Behavior_AppliesToTheDefinitionsOfItsInterfaces(string interfaces, int shop, int billing)
     {
         var assembly = Load(
@@ -319,7 +319,7 @@ public class BehaviorTests
 
     [Test]
     [Arguments("IMockBehavior", """mock.Parameters<long>(p => p.Name == "none").RejectWhen(id => true, "no");""", "matches no parameter")]
-    [Arguments("IbillingBehavior", """mock.Parameters<long>(p => p.Name == "itemId").RejectWhen(id => true, "no");""", "matches no parameter")]
+    [Arguments("IbillingMockBehavior", """mock.Parameters<long>(p => p.Name == "itemId").RejectWhen(id => true, "no");""", "matches no parameter")]
     [Arguments("IMockBehavior", """mock.Parameters<Guid>(p => true).RejectWhen(id => true, "no");""", "matches no parameter")]
     [Arguments("IMockBehavior", """mock.Parameters<long>(p => true);""", "RejectWhen")]
     [Arguments("IMockBehavior", "", "has no rule")]
@@ -346,7 +346,6 @@ public class BehaviorTests
     }
 
     [Test]
-    [Arguments("[MockBehavior] public sealed class B;")]
     [Arguments("[MockBehavior] public abstract class B : IMockBehavior { public abstract void Configure(MockBehaviorBuilder m); }")]
     [Arguments("[MockBehavior] public sealed class B : IMockBehavior { private B() { } public void Configure(MockBehaviorBuilder m) { } }")]
     public async Task Generate_InvalidBehavior_ReportsDiagnostic(string code)
@@ -356,6 +355,18 @@ public class BehaviorTests
         using var assert = Assert.Multiple();
         _ = await Assert.That(diagnostics).IsEqualTo("UST0014");
         _ = await Assert.That(compiled.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)).IsFalse();
+    }
+
+    [Test]
+    public async Task Behavior_WithoutInterface_FailsAtStartup()
+    {
+        var assembly = Load("[MockBehavior] public sealed class Plain;");
+
+        var exception = await Assert
+            .That(async () => await StartAsync(assembly))
+            .Throws<InvalidOperationException>();
+
+        _ = await Assert.That(exception!.Message).Contains("'Plain' does not implement IMockBehavior");
     }
 
     [Test]
