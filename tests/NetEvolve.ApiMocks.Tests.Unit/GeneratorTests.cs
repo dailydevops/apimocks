@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 public class GeneratorTests
 {
@@ -34,6 +35,30 @@ public class GeneratorTests
     }
 
     [Test]
+    public async Task Change_of_a_scenario_does_not_emit_definitions_again(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var spec = Specs.Document("'/a': { 'get': { 'responses': { '200': { 'description': 'ok' } } } }");
+        var driver = Harness
+            .Driver([new Spec("orders.json", spec)])
+            .RunGenerators(Harness.Compilation, cancellationToken: cancellationToken);
+        var changed = Harness.Compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "[NetEvolve.ApiMocks.Runtime.MockScenario(\"x\")] public class X { }",
+                cancellationToken: cancellationToken
+            )
+        );
+
+        var result = driver.RunGenerators(changed, cancellationToken: cancellationToken).GetRunResult().Results[0];
+
+        var reasons = result.TrackedSteps["Emitted"].SelectMany(s => s.Outputs).Select(o => o.Reason);
+        _ = await Assert.That(string.Join(",", reasons)).IsEqualTo("Cached");
+    }
+
+    [Test]
     public async Task Change_that_keeps_the_model_does_not_regenerate(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -52,7 +77,8 @@ public class GeneratorTests
         var reasons = result
             .TrackedOutputSteps.SelectMany(s => s.Value)
             .SelectMany(s => s.Outputs)
-            .Select(o => o.Reason);
+            .Select(o => o.Reason)
+            .Distinct();
         _ = await Assert.That(string.Join(",", reasons)).IsEqualTo("Cached");
     }
 }
