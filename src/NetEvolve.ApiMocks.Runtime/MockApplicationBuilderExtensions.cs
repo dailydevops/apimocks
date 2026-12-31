@@ -80,13 +80,21 @@ public static class MockApplicationBuilderExtensions
         var rejections = new MockBehaviorCatalog(behaviors, projectOperations);
 
         // One routing table per port, so that 404 and 405 only consider the operations of that port.
-        foreach (var port in all.GroupBy(operation => operation.Port))
+        var ports = all.GroupBy(operation => operation.Port).ToArray();
+
+        // A test host has no local port. With one port its table serves these requests too, instead of a second one.
+        var single = ports.Length == 1;
+
+        foreach (var port in ports)
         {
-            Branch(app, port.Key, [.. port], catalog, rejections);
+            Branch(app, port.Key, [.. port], catalog, rejections, orWithoutPort: single);
         }
 
         // ponytail: equal routes on two ports are ambiguous without a local port; a test host starts one API only.
-        Branch(app, 0, all, catalog, rejections);
+        if (!single)
+        {
+            Branch(app, 0, all, catalog, rejections);
+        }
 
         // Reserved paths and ports without operations.
         Branch(app, null, [], catalog, rejections);
@@ -115,12 +123,16 @@ public static class MockApplicationBuilderExtensions
         int? port,
         MockOperation[] operations,
         MockScenarioCatalog catalog,
-        MockBehaviorCatalog behaviors
+        MockBehaviorCatalog behaviors,
+        bool orWithoutPort = false
     ) =>
         _ = app.MapWhen(
             context =>
                 port is null
-                || (context.Connection.LocalPort == port && !MockPaths.IsReserved(context.Request.Path.Value ?? "")),
+                || (
+                    (context.Connection.LocalPort == port || (orWithoutPort && context.Connection.LocalPort == 0))
+                    && !MockPaths.IsReserved(context.Request.Path.Value ?? "")
+                ),
             branch =>
                 branch
                     .UseRouting()
