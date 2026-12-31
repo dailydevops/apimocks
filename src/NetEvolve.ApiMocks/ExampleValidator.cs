@@ -317,12 +317,13 @@ internal sealed class ExampleValidator
             return "the length of the text is outside of 'minLength' and 'maxLength'";
         }
 
-        // One expensive expression ends the matching, so that many values cannot stall the compiler.
+        // One expensive expression ends the matching, so that many values cannot stall the compiler. The timeout counts
+        // wall-clock time, so it is generous: a busy machine must not report a harmless expression.
         if (schema.Pattern is { } pattern && !_patternTooExpensive)
         {
             try
             {
-                if (!Regex.IsMatch(text, pattern, RegexOptions.ECMAScript, TimeSpan.FromMilliseconds(100)))
+                if (!Regex.IsMatch(text, pattern, RegexOptions.ECMAScript, TimeSpan.FromSeconds(1)))
                 {
                     return "the text does not match 'pattern'";
                 }
