@@ -1,0 +1,152 @@
+namespace NetEvolve.Understudy;
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+/// <summary>Generates <c>I{Name}Scenario</c> and <c>{Name}ScenarioBuilder</c> of one definition.</summary>
+internal sealed partial class ResponseEmitter
+{
+    /// <summary>Key of an operation in the scenarios, unique as the names of definitions and operations are.</summary>
+    private static string Key(string definition, string operation) => definition + "." + operation;
+
+    /// <summary>The source of the interface and the builder.</summary>
+    /// <param name="definition">Definition without errors.</param>
+    /// <param name="name">Name of the definition.</param>
+    /// <param name="mocked">Mocked operations: index and name of their builder.</param>
+    private string Scenarios(ApiDefinition definition, string name, IReadOnlyList<(int Index, string Name)> mocked)
+    {
+        var builder = name + "ScenarioBuilder";
+        var members = new StringBuilder();
+        var types = new StringBuilder();
+        var rules = new StringBuilder();
+
+        foreach (var (index, operation) in mocked)
+        {
+            var type = operation + "Builder";
+            var methods = new StringBuilder();
+            var pointer =
+                "#/paths/"
+                + Escape(definition.Operations[index].Path)
+                + "/"
+#pragma warning disable CA1308 // The keys of a path item are lower case.
+                + definition.Operations[index].Method.ToLowerInvariant();
+#pragma warning restore CA1308
+
+            foreach (var response in definition.Operations[index].Responses)
+            {
+                Method(methods, response, index, pointer + "/responses/" + response.Status);
+            }
+
+            _ = members.Append($"        public {type} {operation} {{ get; }} = new {type}();\n\n");
+            _ = types.Append(
+                $"        public sealed class {type} : {Runtime}MockOperationBuilder\n        {{\n"
+                    + $"            internal {type}()\n            {{\n            }}\n{methods}        }}\n\n"
+            );
+            _ = rules.Append($"            rules[{Literal(Key(name, operation))}] = {operation};\n");
+        }
+
+        return $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
+            + $"    public interface I{name}Scenario\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
+            + $"    public sealed class {builder}\n    {{\n        internal {builder}()\n        {{\n        }}\n\n"
+            + members
+            + types
+            + "        internal void AddTo(global::System.Collections.Generic.IDictionary<string, "
+            + $"{Runtime}MockOperationBuilder> rules)\n        {{\n{rules}        }}\n    }}\n}}\n";
+    }
+
+    /// <summary>
+    /// The method <c>Respond{status}</c>. Ranges and <c>default</c> take the status, the body has the type of the
+    /// response.
+    /// </summary>
+    private void Method(StringBuilder methods, ApiResponse response, int index, string pointer)
+    {
+        var isDefault = response.Status == "default";
+        var isRange = !isDefault && response.Status[1] == 'X';
+        var first = isDefault ? 200 : int.Parse(response.Status.Replace("X", "0"), CultureInfo.InvariantCulture);
+
+        if (first < 200)
+        {
+            Unsupported(
+                pointer,
+                "an informational status is never the final response, scenarios have no method for it"
+            );
+            return;
+        }
+
+        var suffix = isDefault ? "Default" : response.Status;
+        var status = isDefault || isRange ? "status" : response.Status;
+        var parameters = new List<string>();
+        var check = new StringBuilder();
+
+        if (isDefault || isRange)
+        {
+            parameters.Add("int status");
+        }
+
+        if (isRange)
+        {
+            var last = (first + 99).ToString(CultureInfo.InvariantCulture);
+            _ = check.Append(
+                $"                global::System.ArgumentOutOfRangeException.ThrowIfLessThan(status, {first});\n"
+                    + "                global::System.ArgumentOutOfRangeException.ThrowIfGreaterThan(status, "
+                    + last
+                    + ");\n"
+            );
+        }
+
+        var arguments = "null, default(global::System.ReadOnlyMemory<byte>)";
+
+        // These never have a body.
+        if (first is not (204 or 205 or 304) && Pick(response, pointer + "/content/") is var (content, rank))
+        {
+            var type = ContentType(content, rank);
+            var location = pointer + "/content/" + Escape(content.ContentType);
+            string parameter;
+            string value;
+
+            if (_roots.TryGetValue((index, response.Status), out var root))
+            {
+                // The DTO belongs to the first JSON media type with a schema, which need not be the one picked above.
+                var json = response.Content.First(entry => entry.Schema is not null && IsJson(entry.ContentType));
+                type = json.ContentType.Trim();
+                parameter = root.Type + " body";
+                value = $"global::{_space}.Json.Write{root.Name}(body)";
+
+                if (!root.Type.EndsWith("?", StringComparison.Ordinal))
+                {
+                    _ = check.Append("                global::System.ArgumentNullException.ThrowIfNull(body);\n");
+                }
+            }
+            else if (rank == 2)
+            {
+                (parameter, value) = ("global::System.ReadOnlyMemory<byte> body", "body");
+            }
+            else
+            {
+                var argument = rank == 0 ? "json" : "body";
+                (parameter, value) = ("string " + argument, argument);
+            }
+
+            // A string is sent as UTF-8, whatever the definition declares.
+            // The body is not known here, and a replaced charset is already reported for the default response.
+            type = Charset(type, rank == 2 ? string.Empty : "\u00e9", rank == 1, null);
+            parameters.Add(parameter);
+            arguments = Literal(type) + ", " + value;
+        }
+
+        _ = methods.Append(
+            $"\n            public void Respond{suffix}({string.Join(", ", parameters)})\n            {{\n"
+                + $"{check}                RespondRaw({status}, {arguments});\n            }}\n"
+        );
+    }
+
+    private static bool IsJson(string contentType)
+    {
+        var essence = Essence(contentType);
+
+        return essence == "application/json" || essence.EndsWith("+json", StringComparison.Ordinal);
+    }
+}

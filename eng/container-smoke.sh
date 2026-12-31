@@ -8,7 +8,7 @@ repository="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 image=mocks/shop:smoke
 container=understudy-smoke
-trap 'docker rm -f "$container" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+trap 'docker rm -f "$container" "$container-unknown" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 export NUGET_PACKAGES="$work/packages"
 
 for project in NetEvolve.Understudy NetEvolve.Understudy.Runtime; do
@@ -71,3 +71,15 @@ expect '{"id":"A-1","quantity":1} 200' http://127.0.0.1:8080/orders/4711
 expect ' 201' -H 'Content-Type: application/json' -d '{"id":"A-2"}' http://127.0.0.1:8080/orders
 expect '*missing required property* 400' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/orders
 expect '{"id":"P-1","status":"settled"} 200' http://127.0.0.1:8081/payments/P-1
+missing='{"title":"Order not found"} 404'
+expect "$missing" -H 'X-Mock-Scenario: order-not-found' http://127.0.0.1:8080/orders/4711
+expect '*order-not-found* 400' -H 'X-Mock-Scenario: unknown' http://127.0.0.1:8080/orders/4711
+
+# The same scenario for the whole instance, and a start which has to fail.
+docker rm -f "$container" >/dev/null
+docker run -d --name "$container" -p 127.0.0.1:8080:8080 -e Mock__Scenario=order-not-found "$image" >/dev/null
+curl -fsS --retry 100 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/_mock/health >/dev/null
+expect "$missing" http://127.0.0.1:8080/orders/4711
+! timeout 30 docker run --rm --name "$container-unknown" -e Mock__Scenario=unknown "$image" > unknown.log 2>&1 ||
+  { echo 'an unknown scenario did not stop the start'; exit 1; }
+grep -q 'valid names: order-not-found' unknown.log || { cat unknown.log; exit 1; }

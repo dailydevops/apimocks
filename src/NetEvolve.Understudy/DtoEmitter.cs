@@ -19,10 +19,15 @@ internal sealed record DtoRoot(string Name, string Type);
 /// Bodies by index in <see cref="ApiDefinition.Operations"/> and <c>Request</c> or the response status; the first
 /// JSON media type wins.
 /// </param>
+/// <param name="Operations">
+/// Unique name of each operation in <see cref="ApiDefinition.Operations"/>, also usable as member of the scenario
+/// builder.
+/// </param>
 /// <param name="Diagnostics">Schemas which only got a <c>JsonElement</c> or lost a restriction.</param>
 internal sealed record DtoResult(
     string Source,
     IReadOnlyDictionary<(int Operation, string Part), DtoRoot> Roots,
+    IReadOnlyList<string> Operations,
     IReadOnlyList<ApiDiagnostic> Diagnostics
 );
 
@@ -58,9 +63,18 @@ internal sealed class DtoEmitter
         _space = space;
     }
 
-    public static DtoResult Emit(ApiDefinition definition, string space) => new DtoEmitter(definition, space).Run();
+    public static DtoResult Emit(ApiDefinition definition, string space, string name)
+    {
+        var emitter = new DtoEmitter(definition, space);
 
-    private DtoResult Run()
+        // The scenario types share the namespace.
+        _ = emitter._types.Add("I" + name + "Scenario");
+        _ = emitter._types.Add(name + "ScenarioBuilder");
+
+        return emitter.Run(name + "ScenarioBuilder");
+    }
+
+    private DtoResult Run(string builder)
     {
         // Component names first, so that no generated name of an inline schema can take one.
         foreach (var schema in _definition.Schemas)
@@ -77,7 +91,20 @@ internal sealed class DtoEmitter
             _ = Root(Unique(rootNames, _componentNames[schema.Name]), Component(schema.Name, 0));
         }
 
-        var operations = new HashSet<string>(StringComparer.Ordinal);
+        // An operation becomes a property and a nested class of the scenario builder, next to these members.
+        var members = new HashSet<string>(StringComparer.Ordinal)
+        {
+            builder,
+            "AddTo",
+            "Equals",
+            "Finalize",
+            "GetHashCode",
+            "GetType",
+            "MemberwiseClone",
+            "ReferenceEquals",
+            "ToString",
+        };
+        var operations = new List<string>();
 
         for (var index = 0; index < _definition.Operations.Count; index++)
         {
@@ -85,7 +112,8 @@ internal sealed class DtoEmitter
 #pragma warning disable CA1308 // Methods and the keys of a path item are lower case.
             var method = operation.Method.ToLowerInvariant();
 #pragma warning restore CA1308
-            var name = Unique(operations, Pascal(operation.OperationId ?? method + " " + operation.Path, "Operation"));
+            var name = Member(members, Pascal(operation.OperationId ?? method + " " + operation.Path, "Operation"));
+            operations.Add(name);
             var pointer = "#/paths/" + Escape(operation.Path) + "/" + method;
 
             foreach (var parameter in operation.Parameters)
@@ -142,7 +170,7 @@ internal sealed class DtoEmitter
             + Helpers
             + "    }\n}\n";
 
-        return new(source, roots, _diagnostics);
+        return new(source, roots, operations, _diagnostics);
     }
 
     private static bool IsJson(string contentType)
@@ -764,6 +792,23 @@ internal sealed class DtoEmitter
         var result = name.Length == 0 ? fallback : name.ToString();
 
         return char.IsLetter(result[0]) ? result : "_" + result;
+    }
+
+    /// <summary>A name which is free as it is and with the suffix <c>Builder</c>.</summary>
+    private static string Member(HashSet<string> used, string name)
+    {
+        name = name.Length > 200 ? name.Substring(0, 200) : name;
+        var result = name;
+
+        for (var suffix = 2; used.Contains(result) || used.Contains(result + "Builder"); suffix++)
+        {
+            result = name + suffix.ToString(CultureInfo.InvariantCulture);
+        }
+
+        _ = used.Add(result);
+        _ = used.Add(result + "Builder");
+
+        return result;
     }
 
     private static string Unique(HashSet<string> used, string name)

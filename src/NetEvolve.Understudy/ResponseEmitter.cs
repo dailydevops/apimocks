@@ -15,9 +15,11 @@ using Microsoft.CodeAnalysis.CSharp;
 /// with the index in <see cref="ApiDefinition.Operations"/>, the checked parameters and the response bodies.
 /// </param>
 /// <param name="Routes">The mocked operations.</param>
+/// <param name="Scenarios">The scenario interface and builder of the definition.</param>
 /// <param name="Diagnostics">Operations, media types and values which could not be generated as described.</param>
 internal sealed record ResponseResult(
     string Source,
+    string Scenarios,
     IReadOnlyList<ApiRoute> Routes,
     IReadOnlyList<ApiDiagnostic> Diagnostics
 );
@@ -30,7 +32,7 @@ internal sealed record ResponseResult(
 /// Paths, media types and values of the definition are untrusted: they appear in the code solely as escaped literals,
 /// route patterns and media types are validated, and the size of generated values is bounded.
 /// </remarks>
-internal sealed class ResponseEmitter
+internal sealed partial class ResponseEmitter
 {
     private const string Runtime = "global::NetEvolve.Understudy.Runtime.";
 
@@ -75,15 +77,14 @@ internal sealed class ResponseEmitter
     /// <summary>Generates the members of <c>Definition</c>.</summary>
     /// <param name="definition">Definition without errors.</param>
     /// <param name="space">Namespace of the definition.</param>
-    /// <param name="roots">Readers of the request bodies, see <see cref="DtoResult.Roots"/>.</param>
-    public static ResponseResult Emit(
-        ApiDefinition definition,
-        string space,
-        IReadOnlyDictionary<(int Operation, string Part), DtoRoot> roots
-    ) => new ResponseEmitter(definition, space, roots).Run(definition);
+    /// <param name="name">Name of the definition.</param>
+    /// <param name="dtos">Names of the operations and the readers and writers of the bodies.</param>
+    public static ResponseResult Emit(ApiDefinition definition, string space, string name, DtoResult dtos) =>
+        new ResponseEmitter(definition, space, dtos.Roots).Run(definition, name, dtos.Operations);
 
-    private ResponseResult Run(ApiDefinition definition)
+    private ResponseResult Run(ApiDefinition definition, string name, IReadOnlyList<string> names)
     {
+        var builders = new List<(int Index, string Name)>();
         var operations = new StringBuilder();
         var members = new StringBuilder();
         var mocked = new List<ApiRoute>();
@@ -141,6 +142,7 @@ internal sealed class ResponseEmitter
                 $"            new {Runtime}MockOperation(Port, {Literal(operation.Method)}, {Literal(route)}, "
                     + $"Operation{number}),\n"
             );
+            builders.Add((index, names[index]));
             var (bodyRequired, readJson) = RequestBody(operation, index);
             _ = members.Append(
                 $"\n        private static readonly {Runtime}MockParameter[] Parameters{number} =\n"
@@ -149,7 +151,8 @@ internal sealed class ResponseEmitter
                     + "global::Microsoft.AspNetCore.Http.HttpContext context)\n        {\n"
                     + $"            if (await {Runtime}MockRequest.AcceptAsync(\n"
                     + $"                context, Parameters{number}, {bodyRequired}, {readJson}))\n            {{\n"
-                    + $"                await {Runtime}MockResponse.WriteAsync(context, {status}, "
+                    + $"                await {Runtime}MockResponse.WriteAsync(context, "
+                    + $"{Literal(Key(name, names[index]))}, {status}, "
                     + (contentType is null ? "null, default" : $"{Literal(contentType)}, Body{number}")
                     + ");\n            }\n        }\n"
             );
@@ -168,7 +171,9 @@ internal sealed class ResponseEmitter
             $"        public static readonly {Runtime}MockOperation[] Operations =\n"
             + $"            new {Runtime}MockOperation[]\n        {{\n{operations}        }};\n{members}";
 
-        return new(source, mocked, _diagnostics);
+        var scenarios = Scenarios(definition, name, builders);
+
+        return new(source, scenarios, mocked, _diagnostics);
     }
 
     /// <summary>The last two arguments of <c>MockRequest.AcceptAsync</c>.</summary>
@@ -375,6 +380,32 @@ internal sealed class ResponseEmitter
         }
 
         pointer += "/responses/" + response.Status + "/content/";
+
+        if (Pick(response, pointer) is not var (content, rank))
+        {
+            return (status, null, string.Empty);
+        }
+
+        var type = ContentType(content, rank);
+
+        var body = Body(content, rank == 0, pointer + Escape(content.ContentType));
+
+        // Text and binary bodies are written as strings in the definition, not as JSON.
+        if (rank > 0 && body.StartsWith("\"", StringComparison.Ordinal))
+        {
+            body = JsonNode.Parse(body)!.GetValue<string>();
+        }
+
+        type = Charset(type, body, rank == 1, pointer + Escape(content.ContentType));
+
+        return (status, type, body);
+    }
+
+    /// <summary>
+    /// The media type which is sent: JSON before text before anything else, <see langword="null"/> without usable one.
+    /// </summary>
+    private (ApiContent Content, int Rank)? Pick(ApiResponse response, string pointer)
+    {
         ApiContent? content = null;
         var rank = int.MaxValue;
 
@@ -405,39 +436,29 @@ internal sealed class ResponseEmitter
             }
         }
 
-        if (content is null)
-        {
-            return (status, null, string.Empty);
-        }
+        return content is null ? null : (content, rank);
+    }
 
+    /// <summary>The value of the header, a range is none.</summary>
+    private static string ContentType(ApiContent content, int rank)
+    {
         var type = content.ContentType.Trim();
 
-        // A range is no valid value of the header.
-        if (Essence(type).IndexOf('*') >= 0)
+        if (Essence(type).IndexOf('*') < 0)
         {
-            type = rank switch
-            {
-                0 => "application/json",
-                1 => "text/plain",
-                _ => "application/octet-stream",
-            };
+            return type;
         }
 
-        var body = Body(content, rank == 0, pointer + Escape(content.ContentType));
-
-        // Text and binary bodies are written as strings in the definition, not as JSON.
-        if (rank > 0 && body.StartsWith("\"", StringComparison.Ordinal))
+        return rank switch
         {
-            body = JsonNode.Parse(body)!.GetValue<string>();
-        }
-
-        type = Charset(type, body, rank == 1, pointer + Escape(content.ContentType));
-
-        return (status, type, body);
+            0 => "application/json",
+            1 => "text/plain",
+            _ => "application/octet-stream",
+        };
     }
 
     /// <summary>The body is sent as UTF-8, so the declared charset has to say so.</summary>
-    private string Charset(string type, string body, bool isText, string pointer)
+    private string Charset(string type, string body, bool isText, string? pointer)
     {
         // The match covers all parameters, so that "charset=" inside a quoted value is not taken for one.
         var parameters = _mediaType.Match(type);
@@ -462,7 +483,11 @@ internal sealed class ResponseEmitter
             )
             {
                 type = type.Remove(values[index].Index, values[index].Length).Insert(values[index].Index, "utf-8");
-                Unsupported(pointer, $"the body is sent as UTF-8, the charset {value} is replaced");
+
+                if (pointer is not null)
+                {
+                    Unsupported(pointer, $"the body is sent as UTF-8, the charset {value} is replaced");
+                }
             }
         }
 

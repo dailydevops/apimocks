@@ -171,6 +171,8 @@ Any number of scenarios can be active, by header and `Mock__Scenario` as a comma
 
 Unknown scenarios abort the start. By header they result in 400 with the list of valid names.
 
+A name consists of up to 100 letters, digits, `.`, `_` or `-` and is matched exactly; names which differ only in case are duplicates. The header and `Mock__Scenario` are limited to 4096 characters.
+
 ### Request validation
 
 - Undefined route: 404. Undefined method: 405. The header `X-Mock-Error` shows that the mock and not the scenario answered.
