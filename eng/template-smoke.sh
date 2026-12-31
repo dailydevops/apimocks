@@ -35,6 +35,7 @@ dotnet new apimocks -n My-Mock "${hive[@]}"
 cd My-Mock
 
 for setting in '<MockHosting>Container<' '<MockHttps>true<' '<PublishAot>true<' '<InvariantGlobalization>true<' \
+  '<ServerGarbageCollection>false<' '<EventSourceSupport>false<' '<OptimizationPreference>Size<' \
   '<ContainerFamily>resolute-chiseled<' '<ContainerRepository>mocks/my-mock<' 'Version="0.0.0-smoke"'; do
   grep -qF "$setting" My-Mock.csproj || { echo "missing in the project: $setting"; cat My-Mock.csproj; exit 1; }
 done

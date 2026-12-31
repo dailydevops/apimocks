@@ -58,6 +58,10 @@ The project contains `orders.yaml`, a scenario in `OrderNotFound.cs` and these s
 
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Smaller image: no server GC, no event pipe (dotnet-trace and dotnet-counters), code optimized for size. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <EventSourceSupport>false</EventSourceSupport>
+    <OptimizationPreference>Size</OptimizationPreference>
     <ContainerFamily>resolute-chiseled</ContainerFamily>
     <ContainerRepository>mocks/shop-mock</ContainerRepository>
   </PropertyGroup>
