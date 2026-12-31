@@ -36,7 +36,7 @@ public static class MockResponse
     }
 
     /// <summary>
-    /// Sends what the first active scenario configured for <paramref name="operation"/>, else the given response of the
+    /// Sends the rejection of a behavior, else what the first active scenario configured for <paramref name="operation"/>, else the given response of the
     /// definition. An unknown scenario in the header <c>X-Mock-Scenario</c> is answered with 400 and the valid names.
     /// </summary>
     /// <param name="context">Current request.</param>
@@ -55,6 +55,14 @@ public static class MockResponse
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(operation);
+
+        // Behaviors first: no scenario can switch them off.
+        if (context.Features.Get<MockBehaviorCatalog>()?.Check(operation, context) is { } rejection)
+        {
+            context.Response.Headers[MockApplicationBuilderExtensions.ErrorHeader] = MockRequest.InvalidRequest;
+
+            return WriteAsync(context, rejection.Status, rejection.ContentType, rejection.Body);
+        }
 
         if (context.Features.Get<MockScenarioCatalog>() is { } catalog)
         {

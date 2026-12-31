@@ -123,6 +123,16 @@ sed 's|/orders|/stock|' small.yaml > "$work/mock/stock.yaml"
 echo '{"openapi":"3.0.3","info":{"title":"Items","version":"1"},"paths":{"/items":{"get":{"responses":{"200":{"description":"ok"}}}}}}' > "$work/mock/items.json"
 sed 's|/orders|/refunds|' small.yaml > "$work/mock/refunds.yaml"
 sed 's|/orders|/absolute|' small.yaml > "$work/consumer/absolute.yaml"
+cat > "$work/mock/ReservedIds.cs" <<'CS'
+using NetEvolve.Understudy.Runtime;
+
+[MockBehavior]
+public sealed class ReservedIds : IMockBehavior
+{
+    public void Configure(MockBehaviorBuilder mock) =>
+        mock.Parameters<string>(p => p.Name == "id").RejectWhen(id => id == "0", "is reserved");
+}
+CS
 cd "$work/mock"
 cat > Mock.csproj <<'XML'
 <Project Sdk="Microsoft.NET.Sdk.Web">
@@ -185,6 +195,9 @@ echo "$response"
 response="$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' -d '{}' http://localhost:8080/orders)"
 echo "$response"
 [[ "$response" == *'missing required property'*' 400' ]]
+response="$(curl -sS -w ' %{http_code}' http://localhost:8080/orders/0)"
+echo "$response"
+[[ "$response" == *'is reserved'*' 400' ]]
 for url in 8080/stock 8081/orders 8081/refunds; do
   curl -fsS -o /dev/null "http://localhost:$url" || { echo "no answer from $url"; exit 1; }
   echo "200 from $url"

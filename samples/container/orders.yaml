@@ -6,6 +6,7 @@ paths:
       operationId: GetOrder
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: customerId, in: query, schema: { type: integer } }
       responses:
         '200':
           description: The order.

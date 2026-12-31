@@ -46,6 +46,12 @@ internal sealed record ScenarioClass(string Type, string Name, bool IsDefault, s
             return $"the name must consist of 1 to {MaxNameLength} letters, digits, '.', '_' or '-'";
         }
 
+        return CheckClass(type);
+    }
+
+    /// <summary>Why the generated code cannot create the class, <see langword="null"/> if it can.</summary>
+    public static string? CheckClass(INamedTypeSymbol type)
+    {
         for (var current = type; current is not null; current = current.ContainingType)
         {
             if (

@@ -160,6 +160,12 @@ Local files use relative or absolute paths. Absolute paths only work on one mach
 
 Generated values are always the same, never random, so tests are reproducible. Recursive schemas end at the first repetition if the field is optional or nullable, otherwise a diagnostic is reported. No matching value is computed for `pattern`, a diagnostic asks for an example.
 
+### Behaviors
+
+Rules for all operations, such as "IDs below 1 are answered with 400", are classes with `[MockBehavior]` and
+`IMockBehavior`. The generated `I{Name}Behavior` limits one to definitions. They run after the validation and before
+scenarios, which cannot switch them off. The parameters they concern are resolved once at startup.
+
 ### Scenario selection
 
 | Priority | Way | Suited for |

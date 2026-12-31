@@ -77,7 +77,15 @@ public abstract class MockOperationBuilder
     }
 
     /// <inheritdoc cref="RespondRaw(int, string?, string)"/>
-    public void RespondRaw(int status, string? contentType, ReadOnlyMemory<byte> body)
+    public void RespondRaw(int status, string? contentType, ReadOnlyMemory<byte> body) =>
+        _reply = MockReply.Create(status, contentType, body);
+}
+
+internal sealed record MockReply(int Status, string? ContentType, ReadOnlyMemory<byte> Body)
+{
+    /// <summary>A response which can be sent, with a copy of the body.</summary>
+    /// <exception cref="ArgumentException">The response cannot be sent.</exception>
+    public static MockReply Create(int status, string? contentType, ReadOnlyMemory<byte> body)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(status, 200);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(status, 599);
@@ -99,12 +107,10 @@ public abstract class MockOperationBuilder
         }
 
         // A copy, so that a later change of the array does not change the response.
-        _reply = new(status, contentType, body.ToArray());
+        return new(status, contentType, body.ToArray());
     }
 
     private static bool IsForbidden(char c) => c is (< ' ' and not '\t') or > '~';
 }
-
-internal sealed record MockReply(int Status, string? ContentType, ReadOnlyMemory<byte> Body);
 
 internal sealed record MockRule(Func<HttpContext, bool>? Predicate, TimeSpan Delay, MockReply? Reply);

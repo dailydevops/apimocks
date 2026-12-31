@@ -71,6 +71,7 @@ internal sealed class DtoEmitter
 
         // The scenario types share the namespace.
         _ = emitter._types.Add("I" + name + "Scenario");
+        _ = emitter._types.Add("I" + name + "Behavior");
         _ = emitter._types.Add(name + "ScenarioBuilder");
         _ = emitter._types.Add(name + "Mock");
 

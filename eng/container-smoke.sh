@@ -89,6 +89,7 @@ expect '{"id":"A-1","quantity":1} 200' http://127.0.0.1:8080/orders/4711
 expect ' 201' -H 'Content-Type: application/json' -d '{"id":"A-2"}' http://127.0.0.1:8080/orders
 expect '*missing required property* 400' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8080/orders
 expect '{"id":"P-1","status":"settled"} 200' http://127.0.0.1:8081/payments/P-1
+expect '*must be 1 or greater* 400' 'http://127.0.0.1:8080/orders/4711?customerId=0'
 missing='{"title":"Order not found"} 404'
 expect "$missing" -H 'X-Mock-Scenario: order-not-found' http://127.0.0.1:8080/orders/4711
 expect '*order-not-found* 400' -H 'X-Mock-Scenario: unknown' http://127.0.0.1:8080/orders/4711

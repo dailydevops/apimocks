@@ -40,10 +40,33 @@ public static class MockApplicationBuilderExtensions
         IEnumerable<MockOperation> operations,
         IEnumerable<MockScenario> scenarios,
         string? activeScenarios
+    ) => UseUnderstudy(app, operations, scenarios, activeScenarios, [], []);
+
+    /// <inheritdoc cref="UseUnderstudy(IApplicationBuilder, IEnumerable{MockOperation}, IEnumerable{MockScenario}, string?)"/>
+    /// <param name="app">Application with routing services.</param>
+    /// <param name="operations">Operations which are served.</param>
+    /// <param name="scenarios">All scenarios of the mock.</param>
+    /// <param name="activeScenarios">Comma-separated names of the scenarios active for this instance.</param>
+    /// <param name="behaviors">All behaviors of the mock.</param>
+    /// <param name="projectOperations">
+    /// All operations of the project, also those which are not served: every rule of a behavior has to concern one.
+    /// </param>
+    /// <exception cref="InvalidOperationException">
+    /// A scenario is unknown or cannot be set up, or a behavior has a rule without effect.
+    /// </exception>
+    public static IApplicationBuilder UseUnderstudy(
+        this IApplicationBuilder app,
+        IEnumerable<MockOperation> operations,
+        IEnumerable<MockScenario> scenarios,
+        string? activeScenarios,
+        IEnumerable<MockBehaviorRegistration> behaviors,
+        IEnumerable<MockOperation> projectOperations
     )
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(operations);
+        ArgumentNullException.ThrowIfNull(behaviors);
+        ArgumentNullException.ThrowIfNull(projectOperations);
 
         MockOperation[] all = [.. operations];
         foreach (var operation in all)
@@ -54,17 +77,19 @@ public static class MockApplicationBuilderExtensions
         // Sets up every scenario now, so that a broken one stops the start and not a request.
         var catalog = new MockScenarioCatalog(scenarios, activeScenarios);
 
+        var rejections = new MockBehaviorCatalog(behaviors, projectOperations);
+
         // One routing table per port, so that 404 and 405 only consider the operations of that port.
         foreach (var port in all.GroupBy(operation => operation.Port))
         {
-            Branch(app, port.Key, [.. port], catalog);
+            Branch(app, port.Key, [.. port], catalog, rejections);
         }
 
         // ponytail: equal routes on two ports are ambiguous without a local port; a test host starts one API only.
-        Branch(app, 0, all, catalog);
+        Branch(app, 0, all, catalog, rejections);
 
         // Reserved paths and ports without operations.
-        Branch(app, null, [], catalog);
+        Branch(app, null, [], catalog, rejections);
 
         return app;
     }
@@ -89,7 +114,8 @@ public static class MockApplicationBuilderExtensions
         IApplicationBuilder app,
         int? port,
         MockOperation[] operations,
-        MockScenarioCatalog catalog
+        MockScenarioCatalog catalog,
+        MockBehaviorCatalog behaviors
     ) =>
         _ = app.MapWhen(
             context =>
@@ -103,6 +129,7 @@ public static class MockApplicationBuilderExtensions
                         (context, next) =>
                         {
                             context.Features.Set(catalog);
+                            context.Features.Set(behaviors);
                             return next(context);
                         }
                     )

@@ -21,7 +21,7 @@ public sealed class MockHost : IAsyncDisposable
     /// <typeparam name="TMock">Generated class <c>{Name}Mock</c> of the definition.</typeparam>
     /// <param name="scenario">Comma-separated names of the scenarios active for this instance.</param>
     /// <param name="cancellationToken">Cancels the start.</param>
-    /// <exception cref="InvalidOperationException">A scenario is unknown or cannot be set up.</exception>
+    /// <exception cref="InvalidOperationException">A scenario is unknown or cannot be set up, or a behavior has a rule without effect.</exception>
     public static async Task<MockHost> StartAsync<TMock>(
         string? scenario = null,
         CancellationToken cancellationToken = default
@@ -36,7 +36,13 @@ public sealed class MockHost : IAsyncDisposable
 
         try
         {
-            _ = app.UseUnderstudy(TMock.Operations, TMock.CreateScenarios(), scenario);
+            _ = app.UseUnderstudy(
+                TMock.Operations,
+                TMock.CreateScenarios(),
+                scenario,
+                TMock.CreateBehaviors(),
+                TMock.ProjectOperations
+            );
             await app.StartAsync(cancellationToken).ConfigureAwait(false);
         }
         catch

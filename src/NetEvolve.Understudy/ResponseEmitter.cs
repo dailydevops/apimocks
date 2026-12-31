@@ -138,9 +138,13 @@ internal sealed partial class ResponseEmitter
             var (status, contentType, body) = Response(operation, pointer);
             mocked.Add(new(operation.Method, route, pointer));
 
+            // Inline: static fields declared later are not set yet.
             _ = operations.Append(
                 $"            new {Runtime}MockOperation(Port, {Literal(operation.Method)}, {Literal(route)}, "
-                    + $"Operation{number}),\n"
+                    + $"Operation{number})\n            {{\n"
+                    + $"                Name = {Literal(Key(name, names[index]))},\n"
+                    + $"                Parameters = new {Runtime}MockParameter[] "
+                    + $"{{{Parameters(operation, all: true)} }},\n            }},\n"
             );
             builders.Add((index, names[index]));
             var (bodyRequired, readJson) = RequestBody(operation, index);
@@ -199,14 +203,17 @@ internal sealed partial class ResponseEmitter
         return (required, isJson ? $"{Runtime}MockRequest.CheckJson" : "null");
     }
 
-    /// <summary>Elements of the checked parameters.</summary>
-    private string Parameters(ApiOperation operation)
+    /// <summary>
+    /// Elements of the checked parameters, with <paramref name="all"/> of every parameter whose type is known, as
+    /// behaviors can concern it.
+    /// </summary>
+    private string Parameters(ApiOperation operation, bool all = false)
     {
         var result = new StringBuilder();
 
         foreach (var (parameter, kind, isList, allowed) in Described(operation))
         {
-            if (kind is null || (!parameter.Required && kind == "Text" && allowed == "null"))
+            if (kind is null || (!all && !parameter.Required && kind == "Text" && allowed == "null"))
             {
                 continue;
             }
