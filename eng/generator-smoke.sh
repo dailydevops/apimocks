@@ -107,6 +107,8 @@ YAML
 cp small.yaml "$work/mock/payments.yaml"
 # Shares the default port with the orders under its own path, /refunds shares the custom port with the payments.
 sed 's|/orders|/stock|' small.yaml > "$work/mock/stock.yaml"
+# A .json definition: the Web SDK would publish it as content.
+echo '{"openapi":"3.0.3","info":{"title":"Items","version":"1"},"paths":{"/items":{"get":{"responses":{"200":{"description":"ok"}}}}}}' > "$work/mock/items.json"
 sed 's|/orders|/refunds|' small.yaml > "$work/mock/refunds.yaml"
 sed 's|/orders|/absolute|' small.yaml > "$work/consumer/absolute.yaml"
 cd "$work/mock"
@@ -119,6 +121,7 @@ cat > Mock.csproj <<'XML'
     <UnderstudySpec Include="orders.yaml" Name="Orders" />
     <UnderstudySpec Include="payments.yaml" Name="Payments" Port="$(PaymentsPort)" />
     <UnderstudySpec Include="stock.yaml" Name="Stock" />
+    <UnderstudySpec Include="items.json" Name="Items" />
     <UnderstudySpec Include="refunds.yaml" Name="Refunds" Port="8081" />
     <UnderstudySpec Include="$(ExtraSpec)" Condition="'$(ExtraSpec)' != ''" />
   </ItemGroup>
@@ -175,6 +178,12 @@ for url in 8080/stock 8081/orders 8081/refunds; do
   echo "200 from $url"
 done
 kill "$mock"
+
+dotnet publish Mock.csproj -c Release -p:MockHosting=Standalone -o "$(native "$work/publish")" > publish.log 2>&1 ||
+  { cat publish.log; exit 1; }
+[[ -f "$work/publish/Mock.dll" ]] || { echo 'nothing published'; exit 1; }
+published="$(find "$work/publish" -name 'items.json' -o -name '*.yaml')"
+[[ -z "$published" ]] || { echo "definitions are published: $published"; exit 1; }
 
 echo "== Spec by URL"
 # A local server stands in for the publisher of the definitions, http is allowed for localhost only.
@@ -236,6 +245,9 @@ for name in Payments Orders; do
 done
 content="$(dotnet msbuild Mock.csproj -getItem:Content | tr -d '\r')"
 ! grep -q 'specs' <<< "$content" || { echo "the copies would be published: $content"; exit 1; }
+dotnet publish Mock.csproj -c Release -o "$(native "$work/publish-url")" > publish.log 2>&1 || { cat publish.log; exit 1; }
+published="$(find "$work/publish-url" -name 'Payments.json' -o -name '*.yaml' -o -name 'understudy.lock.json')"
+[[ -z "$published" ]] || { echo "copies are published: $published"; exit 1; }
 
 printf '\n' >> specs/Orders.yaml
 for _ in first second; do
