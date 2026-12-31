@@ -24,7 +24,9 @@
   </UsingTask>
 
   <ItemGroup>
-    <!-- The copies are input of the build, they are not part of the published mock. -->
+    <!-- Definitions and their copies are input of the build, they are not part of the published mock. The Web SDK
+         would publish every .json file. -->
+    <Content Remove="@(UnderstudySpec)" />
     <Content Remove="specs/understudy.lock.json" />
     <Content Remove="@(UnderstudySpec->'specs/%(Name).json');@(UnderstudySpec->'specs/%(Name).yaml')" />
   </ItemGroup>

@@ -117,7 +117,7 @@ internal static class OpenApiLoader
             return null;
         }
 
-        var definition = new Mapper(document, isSwagger, diagnostics).Map();
+        var definition = SchemaComposer.Compose(new Mapper(document, isSwagger, diagnostics).Map(), diagnostics);
 
         if (isSwagger)
         {
@@ -820,6 +820,11 @@ internal static class OpenApiLoader
                 Items = MapSchema(schema.Items, pointer + "/items"),
                 AdditionalProperties = MapSchema(schema.AdditionalProperties, pointer + "/additionalProperties"),
                 AdditionalPropertiesAllowed = schema.AdditionalPropertiesAllowed,
+                AllOf = new(MapAll(schema.AllOf, pointer + "/allOf")),
+                OneOf = new(MapAll(schema.OneOf, pointer + "/oneOf").Concat(MapAll(schema.AnyOf, pointer + "/anyOf"))),
+                IsAnyOf = schema.AnyOf?.Count > 0 && schema.OneOf is not { Count: > 0 },
+                Discriminator = IsUnion(schema) ? schema.Discriminator?.PropertyName : null,
+                Mapping = new(IsUnion(schema) ? MapMapping(schema.Discriminator) : []),
                 Enum = new(schema.Enum?.Select(static value => ToJson(value) ?? "null") ?? []),
                 Default = ToJson(schema.Default),
                 Example = ToJson(example),
@@ -835,6 +840,29 @@ internal static class OpenApiLoader
                 WriteOnly = schema.WriteOnly,
             };
         }
+
+        private static bool IsUnion(OpenApiSchema schema) => schema.OneOf?.Count > 0 || schema.AnyOf?.Count > 0;
+
+        private List<ApiSchema> MapAll(IList<IOpenApiSchema>? schemas, string pointer) =>
+            (schemas ?? []).Select((schema, index) => MapSchema(schema, $"{pointer}/{index}") ?? new()).ToList();
+
+        private static IEnumerable<ApiVariant> MapMapping(OpenApiDiscriminator? discriminator) =>
+            (discriminator?.Mapping ?? new Dictionary<string, OpenApiSchemaReference>()).Select(static entry =>
+            {
+                var reference = entry.Value.Reference;
+                var target = reference.ReferenceV3 ?? string.Empty;
+
+                // The reader takes a bare schema name for an external resource.
+                return new ApiVariant(
+                    entry.Key,
+                    reference.ExternalResource
+                        ?? (
+                            target.StartsWith(SchemaPrefix, StringComparison.Ordinal)
+                                ? target.Substring(SchemaPrefix.Length)
+                                : target
+                        )
+                );
+            });
 
         private ApiSchema MapReference(OpenApiSchemaReference element, string pointer)
         {
@@ -873,11 +901,9 @@ internal static class OpenApiLoader
         {
             (string Keyword, bool Used)[] keywords =
             [
-                ("allOf", schema.AllOf?.Count > 0),
-                ("oneOf", schema.OneOf?.Count > 0),
-                ("anyOf", schema.AnyOf?.Count > 0),
+                ("anyOf", schema.OneOf?.Count > 0 && schema.AnyOf?.Count > 0),
                 ("not", schema.Not is not null),
-                ("discriminator", schema.Discriminator is not null),
+                ("discriminator", schema.Discriminator is not null && !IsUnion(schema)),
                 ("xml", schema.Xml is not null),
                 ("multipleOf", schema.MultipleOf is not null),
                 ("uniqueItems", schema.UniqueItems == true),

@@ -338,6 +338,30 @@ public class VersionTests
     }
 
     [Test]
+    [Arguments("{ 'in': 'body', 'name': 'b', 'schema': { 'type': 'object', 'description': '%' } }")]
+    [Arguments("{ 'in': 'formData', 'name': 'f', 'type': 'string', 'description': '%' }")]
+    public async Task Swagger_inlining_of_shared_parameters_is_limited(string parameter)
+    {
+        var shared = $"{parameter}".Replace("%", new string('x', 100_000), StringComparison.Ordinal);
+        var paths = string.Join(
+            ",",
+            Enumerable
+                .Range(0, 100)
+                .Select(i =>
+                    $"'/a{i}': {{ 'post': {{ 'parameters': [ {{ '$ref': '#/parameters/P' }} ], "
+                    + "'responses': { '200': { 'description': 'ok' } } } }"
+                )
+        );
+
+        var definition = Swagger(paths, $"'parameters': {{ 'P': {shared} }},");
+
+        _ = await Assert.That(definition.HasErrors).IsTrue();
+        var error = definition.Diagnostics.Single(x => x.Id == "UST0001");
+
+        _ = await Assert.That(error.Message).Contains("shared parameters");
+    }
+
+    [Test]
     public async Task Swagger_problems_name_the_place_in_the_document()
     {
         var definition = Swagger(

@@ -154,6 +154,58 @@ public sealed class UnderstudySpecsTests : IAsyncDisposable
     }
 
     [Test]
+    public async Task Stored_etag_is_sent_and_304_keeps_the_copy()
+    {
+        var conditions = new List<string>();
+        Serve(context =>
+        {
+            conditions.Add(context.Request.Headers.IfNoneMatch.ToString());
+            context.Response.Headers.ETag = "W/\"v1\"";
+
+            if (context.Request.Headers.IfNoneMatch.Count > 0)
+            {
+                context.Response.StatusCode = 304;
+                return Task.CompletedTask;
+            }
+
+            return context.Response.WriteAsync(Json);
+        });
+
+        _ = Run(update: true);
+        var before = Lock;
+        var second = Run(update: true);
+
+        _ = await Assert.That(second.Log.Errors).IsEqualTo("");
+        _ = await Assert.That(string.Join("|", conditions)).IsEqualTo("|W/\"v1\"");
+        _ = await Assert.That(await File.ReadAllTextAsync(Copy("Payments.json"))).IsEqualTo(Json);
+        _ = await Assert.That(Lock).IsEqualTo(before);
+
+        // An edited or missing copy, or another URL, has to be loaded again.
+        await File.AppendAllTextAsync(Copy("Payments.json"), " ");
+        _ = Run(update: true);
+        File.Delete(Copy("Payments.json"));
+        _ = Run(update: true);
+        _ = Run(update: true, url: _address + "/v2/openapi.json");
+
+        _ = await Assert.That(string.Join("|", conditions.Skip(2))).IsEqualTo("||");
+        _ = await Assert.That(await File.ReadAllTextAsync(Copy("Payments.json"))).IsEqualTo(Json);
+    }
+
+    [Test]
+    public async Task A_304_without_condition_fails()
+    {
+        Serve(context =>
+        {
+            context.Response.StatusCode = 304;
+            return Task.CompletedTask;
+        });
+
+        var update = Run(update: true);
+
+        _ = await Assert.That(update.Log.Errors).Contains("304");
+    }
+
+    [Test]
     [Arguments("<html>not found</html>")]
     [Arguments("{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\"")]
     [Arguments("{\"name\":\"something else\"}")]

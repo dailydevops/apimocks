@@ -140,11 +140,13 @@ dotnet build -t:UpdateUnderstudySpecs -p:Spec=Payments   # only one
 - **Build:** uses only the copy and never accesses the network. A missing copy or changed URL fails the build (`UST1005`) and names the command. A manually edited copy produces a warning (`UST1006`).
 - **Loading:** HTTPS only, `http` only for loopback addresses. Every redirect (at most 5) is checked against the same rule, and `https` never redirects to `http`. Each definition is limited to 50 MiB and 100 seconds. If the response is a definition the generator cannot use, the old copy is kept. The copy is replaced atomically.
 - **Build time:** checksums are only recomputed if a copy, the lock file, the project file or the URLs changed (MSBuild `Inputs`/`Outputs`). Without changes MSBuild skips compilation, so the generator does not run. In the IDE the incremental generator regenerates only changed definitions. A command-line recompile may parse the specs again, spike 1 measures that with a large spec.
-- **Update:** the lock file also stores the `ETag` if the server sends one. With an equal checksum the copy stays untouched.
+- **Update:** the lock file also stores the `ETag` if the server sends one. A stored `ETag` is sent as `If-None-Match` while the copy is unchanged, and `304 Not Modified` keeps it. With an equal checksum the copy stays untouched.
 - **Credentials:** URLs with user name and password are rejected. Protected specs are downloaded manually in v1 and included as a file.
 - **Query strings:** sent to the server, but never logged by Understudy. The lock file stores the URL without query and fragment, a change is noticed by the hash. The URL in the project file and MSBuild logs of high verbosity still contain them, so do not put a secret there: keep it in a property which is set from the environment, or include a downloaded file. Secrets in the path are not detected.
 - **External `$ref`:** not followed while loading, a diagnostic says so.
 - **Implementation:** an MSBuild task shipped as source in the package and compiled by MSBuild on first use (`RoslynCodeTaskFactory`), with the loader of the generator, so that an update accepts what the build accepts. Nothing is downloaded besides the definitions.
+
+No definition and no copy is published with the mock, also not as content of the Web SDK.
 
 Local files use relative or absolute paths. Absolute paths only work on one machine and produce a warning.
 
@@ -255,6 +257,10 @@ AOT and container settings are visible in the project and come from the template
 | `application/json` and `+json`, text, binary | Yes |
 | Forms and multipart | Request accepted, content not checked |
 | XML, webhooks, callbacks, streaming from 3.2 | No, with warning |
+
+- **`allOf`:** the parts are merged into one type, a single reference keeps its type. `additionalProperties: false` rejects only properties which no part declares. Parts which contradict each other, and schemas which contain themselves, accept any value and report a warning.
+- **`oneOf` / `anyOf`:** with `discriminator` the schema is an interface which the class of each variant implements. Variants have to be object schemas of `components`. Without a value in `mapping` the name of the schema is the value.
+- **Swagger 2.0:** shared `body` and `formData` parameters are copied into their operations, up to 4 MiB of copies per definition; more is an error.
 
 **Rule:** nothing is silently ignored. Every gap gets a diagnostic with an ID and, where possible, the location in the spec. Examples contradicting their schema produce a warning.
 

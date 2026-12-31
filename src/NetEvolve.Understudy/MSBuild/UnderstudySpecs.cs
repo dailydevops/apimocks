@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -191,7 +192,14 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
     {
         try
         {
-            var (content, etag) = Download(address);
+            var (content, etag) = Download(address, Condition(name, url, entries));
+
+            if (content is null)
+            {
+                Log.LogMessage(MessageImportance.High, "{0}: the server reports no change.", name);
+                return;
+            }
+
             var extension = Validate(content);
             var file = name + extension;
             var hash = ContentHash(content);
@@ -247,16 +255,39 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
             Error("UST1008", "UnderstudySpec '" + name + "' was not updated, an existing copy is kept: " + reason);
     }
 
-    private (byte[] Content, string? ETag) Download(Uri address)
+    /// <summary>The stored <c>ETag</c>, only if the copy it belongs to is still there and unchanged.</summary>
+    private EntityTagHeaderValue? Condition(string name, string url, JsonObject entries)
+    {
+        var entry = entries[name] as JsonObject;
+        var file = Text(entry, "file");
+
+        return
+            (file == name + ".json" || file == name + ".yaml")
+            && Text(entry, "urlSha256") == Sha256(Encoding.UTF8.GetBytes(url))
+            && File.Exists(Path.Combine(Folder, file))
+            && Text(entry, "sha256") == ContentHash(File.ReadAllBytes(Path.Combine(Folder, file)))
+            && EntityTagHeaderValue.TryParse(Text(entry, "etag"), out var etag)
+            ? etag
+            : null;
+    }
+
+    private (byte[]? Content, string? ETag) Download(Uri address, EntityTagHeaderValue? condition)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
         var token = timeout.Token;
 #pragma warning disable VSTHRD002 // MSBuild tasks are synchronous, Task.Run leaves no context to deadlock on.
-        return System.Threading.Tasks.Task.Run(() => DownloadAsync(address, token), token).GetAwaiter().GetResult();
+        return System
+            .Threading.Tasks.Task.Run(() => DownloadAsync(address, condition, token), token)
+            .GetAwaiter()
+            .GetResult();
 #pragma warning restore VSTHRD002
     }
 
-    private async System.Threading.Tasks.Task<(byte[], string?)> DownloadAsync(Uri address, CancellationToken token)
+    private async System.Threading.Tasks.Task<(byte[]?, string?)> DownloadAsync(
+        Uri address,
+        EntityTagHeaderValue? condition,
+        CancellationToken token
+    )
     {
         for (var redirects = 0; redirects <= MaxRedirects; redirects++)
         {
@@ -270,8 +301,15 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             };
             using var client = new HttpClient(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, address);
+
+            if (condition is not null)
+            {
+                request.Headers.IfNoneMatch.Add(condition);
+            }
+
             using var response = await client
-                .GetAsync(address, HttpCompletionOption.ResponseHeadersRead, token)
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
                 .ConfigureAwait(false);
             var status = (int)response.StatusCode;
 
@@ -286,6 +324,11 @@ public sealed class UnderstudySpecs : Microsoft.Build.Utilities.Task
 
                 address = target;
                 continue;
+            }
+
+            if (status == 304 && condition is not null)
+            {
+                return (null, null);
             }
 
             if (status != 200)

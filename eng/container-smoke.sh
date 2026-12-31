@@ -42,6 +42,11 @@ echo "RESULT: image user $user"
 ports="$(docker image inspect "$image" --format '{{json .Config.ExposedPorts}}')"
 [[ "$ports" == *'8080/tcp'* && "$ports" == *'8081/tcp'* ]] || { echo "ports not exposed: $ports"; exit 1; }
 
+docker create --name "$container" "$image" >/dev/null
+files="$(docker export "$container" | tar -t)"
+definitions="$(grep -E '(^|/)(orders|payments)\.(json|yaml)$|understudy\.lock\.json' <<< "$files" || true)"
+[[ -z "$definitions" ]] || { echo "definitions are in the image: $definitions"; exit 1; }
+
 for run in 1 2 3 4 5; do
   docker rm -f "$container" >/dev/null 2>&1 || true
   start=$(date +%s%N)
