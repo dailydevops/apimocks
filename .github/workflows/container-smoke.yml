@@ -10,6 +10,9 @@ on:
       - 'src/**'
       - 'Directory.*.props'
       - 'global.json'
+  # The base image and the SDK move without a change here, the size limit has to be checked anyway.
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
 
 permissions:
