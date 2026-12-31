@@ -123,6 +123,11 @@ mock, also with HTTP ones.
 A single client does not need that: pass the exported certificate to it, such as `curl --cacert`. The certificate is
 valid for `localhost` and `127.0.0.1`.
 
+## Request log
+
+A `Standalone` or `Container` mock does not log its requests. Set `Logging__LogLevel__Microsoft.AspNetCore=Information`
+to see them.
+
 ## Definitions
 
 Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2, each as JSON or YAML. `Name` (default: the file name) becomes the namespace
