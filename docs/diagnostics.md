@@ -109,6 +109,10 @@ Error. A definition could not be loaded from its URL. An existing copy is kept.
 
 Error. `specs/understudy.lock.json` cannot be read.
 
+## UST1010
+
+Error. `MockHttps` is not `true` or `false`.
+
 ## External references
 
 A `$ref` may point to another file of the project, which has to be an `AdditionalFiles` item. The path is relative to

@@ -164,6 +164,8 @@ container=(-p:MockHosting=Container -p:PublishAot=true -p:InvariantGlobalization
 
 fails UST1001 -p:MockHosting=standalone
 fails UST1001 -p:MockHosting=Kestrel
+fails UST1010 -p:MockHosting=Standalone -p:MockHttps=yes
+fails UST1010 -p:MockHosting=Standalone -p:MockHttps=True
 fails UST1002 -p:MockHosting=Container
 for setting in PublishAot InvariantGlobalization ContainerFamily ContainerRepository; do
   fails UST1002 "${container[@]}" "-p:$setting="

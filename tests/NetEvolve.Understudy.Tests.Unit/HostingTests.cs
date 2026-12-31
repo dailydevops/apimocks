@@ -59,6 +59,35 @@ public class HostingTests
     }
 
     [Test]
+    [Arguments("Standalone", "", "localhost")]
+    [Arguments("Container", "$", "{host}")]
+    public async Task With_https_every_port_serves_https_only(string hosting, string prefix, string host)
+    {
+        var run = Harness.Run(hosting, "Shop.Mocks", [Orders(port: "8081")], https: "true");
+
+        _ = await Assert.That(run.Errors).IsEqualTo("");
+        _ = await Assert
+            .That(run.Sources)
+            .Contains($"{prefix}\"https://{host}:8080\", {prefix}\"https://{host}:8081\"");
+        _ = await Assert.That(run.Sources).DoesNotContain("http://");
+        _ = await Assert.That(run.Sources).Contains("UseKestrelHttpsConfiguration(builder.WebHost)");
+        _ = await Assert.That(run.Sources).Contains("Kestrel__Certificates__Default__Path");
+        _ = await Assert.That(run.Sources).Contains("dotnet dev-certs https");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("false")]
+    public async Task Without_the_https_setting_the_mock_serves_http(string https)
+    {
+        var run = Harness.Run("Standalone", "Shop.Mocks", [Orders()], https);
+
+        _ = await Assert.That(run.Errors).IsEqualTo("");
+        _ = await Assert.That(run.Sources).Contains("\"http://localhost:8080\"");
+        _ = await Assert.That(run.Sources).DoesNotContain("Https");
+    }
+
+    [Test]
     public async Task Container_host_listens_on_all_interfaces_only_in_a_container_or_on_opt_in()
     {
         var run = Harness.Run("Container", Orders());

@@ -53,6 +53,8 @@ The project contains `orders.yaml`, a scenario in `OrderNotFound.cs` and these s
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <MockHosting>Container</MockHosting>
+    <!-- HTTPS only. Set to false for HTTP, for example without a certificate. -->
+    <MockHttps>true</MockHttps>
 
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -67,14 +69,23 @@ The project contains `orders.yaml`, a scenario in `OrderNotFound.cs` and these s
 </Project>
 ```
 
-Start it with `dotnet run`. It listens on `localhost`, port 8080. With `MockHosting` `Container` it listens on **all**
+The template serves HTTPS only and needs a certificate. Create the ASP.NET Core development certificate once, and export
+its public part for clients which do not use the certificate store of your system:
+
+```bash
+dotnet dev-certs https
+mkdir -p "$HOME/.aspnet/https"
+dotnet dev-certs https -ep "$HOME/.aspnet/https/mock.pem" --format PEM
+```
+
+Start the mock with `dotnet run`. It listens on `localhost`, port 8080. With `MockHosting` `Container` it listens on **all**
 network interfaces when it runs in a container (`DOTNET_RUNNING_IN_CONTAINER=true`, set by the .NET base images) or when
 you opt in with `Mock__ListenAny=true`. Other hosts can then reach it, and it has no authentication.
 
 ```bash
-curl http://localhost:8080/orders/4711
+curl --cacert "$HOME/.aspnet/https/mock.pem" https://localhost:8080/orders/4711
 # {"id":"A-1","quantity":1}
-curl -H "X-Mock-Scenario: order-not-found" http://localhost:8080/orders/4711
+curl --cacert "$HOME/.aspnet/https/mock.pem" -H "X-Mock-Scenario: order-not-found" https://localhost:8080/orders/4711
 # {"title":"Order not found"}   (status 404)
 ```
 
@@ -85,6 +96,31 @@ curl -H "X-Mock-Scenario: order-not-found" http://localhost:8080/orders/4711
 | `InProcess` (default) | No entry point, for tests. A `Microsoft.NET.Sdk.Web` project then needs `<OutputType>Library</OutputType>` |
 | `Standalone` | Entry point with Kestrel on `localhost` |
 | `Container` | Entry point on all interfaces inside a container, the four settings above below `MockHosting` are required |
+
+## HTTPS
+
+`<MockHttps>true</MockHttps>` makes the entry point of `Standalone` and `Container` serve every port over HTTPS only,
+also the custom ports of definitions and `/_mock/health`. The mock does not listen on HTTP and does not redirect: the
+first request of a client would still send its token unencrypted. Without the setting or with `false` the mock serves
+HTTP. `InProcess` and [`MockHost`](#tests) use no network and are not affected.
+
+Without a certificate the start fails, there is no fallback to HTTP. Kestrel reads the certificate from its usual
+settings, `Kestrel__Certificates__Default__Path`, `__KeyPath` and `__Password`, and otherwise takes the development
+certificate. Do not add `Kestrel:Endpoints` settings: they replace the addresses of the mock, also with HTTP.
+
+> [!CAUTION]
+> The development certificate is for development only, do not use it on a public host. HTTPS does not add
+> authentication. Never add a certificate, its private key or its password to the project, the image or the repository.
+
+### Trusting the certificate
+
+| System | Trust for browsers and the certificate store |
+|---|---|
+| Windows, macOS | `dotnet dev-certs https --trust` |
+| Linux | `dotnet dev-certs https --trust` covers only some clients, see [Microsoft's notes for Linux](https://learn.microsoft.com/aspnet/core/security/enforcing-ssl#linux-specific-considerations) |
+
+A single client does not need that: pass the exported certificate to it, such as `curl --cacert`. The certificate is
+valid for `localhost` and `127.0.0.1`.
 
 ## Definitions
 
@@ -301,8 +337,51 @@ public class OrderTests
 
 ```bash
 dotnet publish -c Release -t:PublishContainer
-docker run -p 127.0.0.1:8080:8080 -e Mock__Scenario=order-not-found mocks/shop-mock
 ```
+
+The image contains no certificate. Export the development certificate with a password of your choice to a folder outside
+of the project. This writes `mock.pem` (certificate) and `mock.key` (encrypted private key). Mount both read-only.
+
+Linux and macOS (bash):
+
+```bash
+read -rsp 'Certificate password: ' Kestrel__Certificates__Default__Password && export Kestrel__Certificates__Default__Password
+mkdir -p "$HOME/.aspnet/https"
+dotnet dev-certs https -ep "$HOME/.aspnet/https/mock.pem" --format PEM -p "$Kestrel__Certificates__Default__Password"
+
+docker run -p 127.0.0.1:8080:8080 --user "$(id -u):$(id -g)" \
+  -v "$HOME/.aspnet/https/mock.pem:/https/mock.pem:ro" \
+  -v "$HOME/.aspnet/https/mock.key:/https/mock.key:ro" \
+  -e Kestrel__Certificates__Default__Path=/https/mock.pem \
+  -e Kestrel__Certificates__Default__KeyPath=/https/mock.key \
+  -e Kestrel__Certificates__Default__Password \
+  mocks/shop-mock
+
+curl --cacert "$HOME/.aspnet/https/mock.pem" https://localhost:8080/orders/4711
+```
+
+Windows (PowerShell 7.1 or later, Docker Desktop):
+
+```powershell
+$env:Kestrel__Certificates__Default__Password = Read-Host 'Certificate password' -MaskInput
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.aspnet\https" | Out-Null
+dotnet dev-certs https -ep "$env:USERPROFILE\.aspnet\https\mock.pem" --format PEM -p $env:Kestrel__Certificates__Default__Password
+
+docker run -p 127.0.0.1:8080:8080 `
+  -v "$env:USERPROFILE\.aspnet\https\mock.pem:/https/mock.pem:ro" `
+  -v "$env:USERPROFILE\.aspnet\https\mock.key:/https/mock.key:ro" `
+  -e Kestrel__Certificates__Default__Path=/https/mock.pem `
+  -e Kestrel__Certificates__Default__KeyPath=/https/mock.key `
+  -e Kestrel__Certificates__Default__Password `
+  mocks/shop-mock
+```
+
+The process in the image does not run as root (uid 1654) and has to be able to read both mounted files. On Linux,
+`dotnet dev-certs` creates them readable for you only. `--user` above runs the container with your user, do not use it
+if you are root. Alternatively keep the user of the image and grant it access with an ACL:
+`setfacl -m u:1654:r "$HOME/.aspnet/https/mock.pem" "$HOME/.aspnet/https/mock.key"`. Do not make the key readable for
+everybody.
+`-e Mock__Scenario=order-not-found` selects a scenario as described above.
 
 Keep the `127.0.0.1:` prefix: `-p 8080:8080` publishes the mock on every interface of the host. Add one `-p` for each
 additional `Port`.
@@ -317,4 +396,4 @@ additional `Port`.
 - **One architecture per image:** the image has the architecture of the machine which builds it. Build x64 on x64 and
   arm64 on arm64 (both are tested in CI). There is no combined multi-arch manifest; push each image under its own tag,
   for example with `-p:ContainerImageTag=1.0-arm64`.
-- The image contains no shell, check health from outside over HTTP.
+- The image contains no shell, check health from outside over HTTPS, or HTTP without `MockHttps`.

@@ -6,6 +6,7 @@
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Name" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="Port" />
     <CompilerVisibleProperty Include="MockHosting" />
+    <CompilerVisibleProperty Include="MockHttps" />
   </ItemGroup>
 
   <!-- The debug symbols are larger than the mock itself and would become part of the image. They stay in the folder
@@ -98,6 +99,11 @@
       Condition="'$(MockHosting)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(MockHosting)', '\A(InProcess|Standalone|Container)\z'))"
       Code="UST1001"
       Text="MockHosting '$(MockHosting)' is not one of InProcess, Standalone, Container."
+    />
+    <Error
+      Condition="'$(MockHttps)' != '' And !$([System.Text.RegularExpressions.Regex]::IsMatch('$(MockHttps)', '\A(true|false)\z'))"
+      Code="UST1010"
+      Text="MockHttps '$(MockHttps)' is not one of true, false."
     />
     <Error
       Condition="('$(MockHosting)' == 'Standalone' Or '$(MockHosting)' == 'Container') And '$(OutputType)' != 'Exe'"
