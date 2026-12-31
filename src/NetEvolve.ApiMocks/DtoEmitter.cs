@@ -27,7 +27,7 @@ internal sealed class DtoEmitter
     private readonly Dictionary<string, string> _componentNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Shape> _componentShapes = new(StringComparer.Ordinal);
     private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
-    private int _known;
+    private readonly Dictionary<string, string> _known = new(StringComparer.Ordinal);
     private readonly HashSet<string> _types = new(StringComparer.Ordinal) { "Definition", "Json" };
     private readonly Dictionary<string, int> _helpers = new(StringComparer.Ordinal);
     private readonly Queue<(string Type, ApiSchema Schema, string Pointer)> _classes = new();
@@ -661,12 +661,19 @@ internal sealed class DtoEmitter
     /// </summary>
     private string Known(IEnumerable<string> texts)
     {
-        var method = "_Known" + (_known++).ToString(CultureInfo.InvariantCulture);
         var cases = string.Concat(
             texts
                 .Select(Literal)
                 .Select(x => $"            if (reader.ValueTextEquals({x}u8))\n                return {x};\n")
         );
+
+        // The same texts share one method, which keeps the image small.
+        if (_known.TryGetValue(cases, out var method))
+        {
+            return method + "(ref reader, path)";
+        }
+
+        _known.Add(cases, method = "_Known" + _known.Count.ToString(CultureInfo.InvariantCulture));
         _ = _json.Append(
             $"    private static string {method}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)\n"
                 + "    {\n        if (!reader.ValueIsEscaped)\n        {\n"
