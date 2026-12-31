@@ -106,7 +106,8 @@ HTTP. `InProcess` and [`MockHost`](#tests) use no network and are not affected.
 
 Without a certificate the start fails, there is no fallback to HTTP. Kestrel reads the certificate from its usual
 settings, `Kestrel__Certificates__Default__Path`, `__KeyPath` and `__Password`, and otherwise takes the development
-certificate. Do not add `Kestrel:Endpoints` settings: they replace the addresses of the mock, also with HTTP.
+certificate. The start fails if `Kestrel:Endpoints` settings exist, because they would replace the addresses of the
+mock, also with HTTP ones.
 
 > [!CAUTION]
 > The development certificate is for development only, do not use it on a public host. HTTPS does not add
