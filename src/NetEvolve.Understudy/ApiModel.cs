@@ -61,8 +61,9 @@ internal sealed record ApiDiagnostic(string Id, string Pointer, string Message)
     public const string Unsupported = "UST0003";
     public const string SecurityNotEvaluated = "UST0004";
     public const string UnsupportedVersion = "UST0005";
+    public const string ReservedPath = "UST0009";
 
-    public static bool IsError(string id) => id is Invalid or ExternalReference or UnsupportedVersion;
+    public static bool IsError(string id) => id is Invalid or ExternalReference or UnsupportedVersion or ReservedPath;
 }
 
 internal sealed record ApiOperation

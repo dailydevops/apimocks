@@ -14,7 +14,7 @@ using Microsoft.CodeAnalysis.Text;
 /// <summary>
 /// Reads the OpenAPI definitions passed as <c>AdditionalFiles</c> with the metadata <c>UnderstudySpec</c>, emits one
 /// namespace per definition and, depending on <c>MockHosting</c>, the entry point. DTOs come from
-/// <see cref="DtoEmitter"/>; operations are not generated yet.
+/// <see cref="DtoEmitter"/>, routes and default responses from <see cref="ResponseEmitter"/>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class UnderstudyGenerator : IIncrementalGenerator
@@ -94,6 +94,15 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    private static readonly DiagnosticDescriptor _reservedPath = new(
+        "UST0009",
+        "Reserved path",
+        Format,
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     private static readonly Dictionary<string, DiagnosticDescriptor> _descriptors = new[]
     {
         _invalid,
@@ -101,6 +110,7 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
         _unsupported,
         _security,
         _unsupportedVersion,
+        _reservedPath,
     }.ToDictionary(static descriptor => descriptor.Id, StringComparer.Ordinal);
 
     private const int DefaultPort = 8080;
@@ -206,13 +216,15 @@ public sealed class UnderstudyGenerator : IIncrementalGenerator
             var space = rootNamespace.Length == 0 ? name : rootNamespace + "." + name;
             types.Add("global::" + space + ".Definition");
             _ = ports.Add(port);
+            var responses = ResponseEmitter.Emit(definition);
+            Forward(definition, responses.Diagnostics);
             _ = namespaces
                 .Append("\nnamespace ")
                 .Append(space)
                 .Append("\n{\n    internal static class Definition\n    {\n        public const int Port = ")
                 .Append(port.ToString(CultureInfo.InvariantCulture))
-                .Append(";\n\n        public static readonly global::NetEvolve.Understudy.Runtime.MockOperation[] ")
-                .Append("Operations =\n            new global::NetEvolve.Understudy.Runtime.MockOperation[0];\n")
+                .Append(";\n\n")
+                .Append(responses.Source)
                 .Append("    }\n}\n");
 
             var dtos = DtoEmitter.Emit(definition, space);
