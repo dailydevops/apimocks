@@ -59,6 +59,9 @@ publish_image() { # $1 = name, $2 = extension
     <MockHttps>true</MockHttps>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <EventSourceSupport>false</EventSourceSupport>
+    <OptimizationPreference>Size</OptimizationPreference>
     <ContainerFamily>resolute-chiseled</ContainerFamily>
     <ContainerRepository>$image</ContainerRepository>
   </PropertyGroup>
