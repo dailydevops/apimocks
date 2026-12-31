@@ -9,3 +9,6 @@ UST0002 | Understudy | Error | External reference
 UST0003 | Understudy | Warning | Unsupported part of a definition
 UST0004 | Understudy | Info | Security is not evaluated
 UST0005 | Understudy | Error | Unsupported OpenAPI version
+UST0006 | Understudy | Error | Invalid definition name
+UST0007 | Understudy | Error | Duplicate definition name
+UST0008 | Understudy | Error | Invalid port

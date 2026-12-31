@@ -8,6 +8,9 @@
     <PackageReference Include="TUnit" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The generated code is compiled against the runtime and ASP.NET Core. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\NetEvolve.Understudy.Runtime\NetEvolve.Understudy.Runtime.csproj" />
     <ProjectReference Include="..\..\src\NetEvolve.Understudy\NetEvolve.Understudy.csproj" />
   </ItemGroup>
 </Project>

@@ -7,6 +7,7 @@ on:
       - '.github/workflows/generator-smoke.yml'
       - 'eng/generator-smoke.sh'
       - 'src/NetEvolve.Understudy/**'
+      - 'src/NetEvolve.Understudy.Runtime/**'
       - 'Directory.*.props'
       - 'global.json'
   workflow_dispatch:

@@ -202,6 +202,8 @@ payments.json ─┴─AdditionalFiles─▶ Generator ──C#──▶ Mock pr
 | `Standalone` | Plus a generated entry point with Kestrel |
 | `Container` | Plus a check that the AOT and container settings are complete |
 
+Without `MockHosting` the value is `InProcess`. A `Microsoft.NET.Sdk.Web` project then needs `<OutputType>Library</OutputType>`, because there is no entry point. The `Standalone` entry point listens on `localhost` only, `Container` on all interfaces.
+
 AOT and container settings are visible in the project and come from the template. If the NuGet package set `PublishAot`, the value would not be known at restore, although the AOT compiler is loaded there **[to check]**.
 
 **Generated code**
