@@ -215,6 +215,8 @@ additional `Port`.
 - The mock is compiled with Native AOT, which does not cross-compile between operating systems. Publish on Linux (CI or
   WSL) with `clang` installed, on a distribution which is not newer than the one of the base image (Ubuntu 26.04
   `resolute`), or in the image `mcr.microsoft.com/dotnet/sdk:11.0-resolute-aot`.
+- Debug symbols are not part of the image, they stay in the folder `native` of the build output. Set
+  `CopyOutputSymbolsToPublishDirectory` to `true` to publish them.
 - `PublishContainer` pushes into the local Docker daemon. Without one, add
   `-p:ContainerArchiveOutputPath=mock.tar.gz` to write an archive.
 - **One architecture per image:** the image has the architecture of the machine which builds it. Build x64 on x64 and
