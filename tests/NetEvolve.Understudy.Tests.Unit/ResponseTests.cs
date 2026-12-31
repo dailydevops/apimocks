@@ -83,6 +83,41 @@ public class ResponseTests
     }
 
     [Test]
+    [Arguments("/a", "/a/", "/a")]
+    [Arguments("/files/v-{x}", "/files/{y}.json", "/files/v-1.json")]
+    [Arguments("/files/{a}-{b}", "/files/{c}.json", "/files/1-2.json")]
+    [Arguments("/{id}.json/x", "/a.{ext}/x", "/a.json/x")]
+    public async Task Ambiguous_paths_of_one_definition_serve_the_first(string first, string second, string request)
+    {
+        var (operations, diagnostics) = Compile(Ambiguous(first, second));
+
+        var answer = await Send(operations, request);
+
+        _ = await Assert.That(answer).IsEqualTo(new Answer(201, null, ""));
+        _ = await Assert.That(diagnostics).IsEqualTo("UST0003");
+    }
+
+    [Test]
+    [Arguments("/a/{id}", "/a/search", "/a/search")]
+    [Arguments("/files/{name}.json", "/files/{name}", "/files/report")]
+    [Arguments("/files/{x}.json", "/files/{x}.csv", "/files/a.csv")]
+    [Arguments("/{a}/x-{b}", "/y-{c}/{d}", "/y-1/x-2")]
+    public async Task Paths_with_a_precedence_are_all_served(string first, string second, string request)
+    {
+        var (operations, diagnostics) = Compile(Ambiguous(first, second));
+
+        var answer = await Send(operations, request);
+
+        _ = await Assert.That(answer.Status).IsBetween(201, 202);
+        _ = await Assert.That(operations.Length).IsEqualTo(2);
+        _ = await Assert.That(diagnostics).IsEqualTo("");
+    }
+
+    private static string Ambiguous(string first, string second) =>
+        $"'{first}': {{ 'get': {{ 'responses': {{ '201': {{ 'description': 'd' }} }} }} }},"
+        + $"'{second}': {{ 'get': {{ 'responses': {{ '202': {{ 'description': 'd' }} }} }} }}";
+
+    [Test]
     [Arguments("'500': {}, '202': {}, '201': {}, 'default': {}", 201)]
     [Arguments("'404': {}, '2XX': {}, 'default': {}", 200)]
     [Arguments("'2XX': {}, '201': {}", 201)]

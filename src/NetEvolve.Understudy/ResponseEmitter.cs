@@ -87,7 +87,7 @@ internal sealed class ResponseEmitter
         var operations = new StringBuilder();
         var members = new StringBuilder();
         var mocked = new List<ApiRoute>();
-        var routes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var routes = new Dictionary<(string Method, int Length), List<(string Path, string[] Segments)>>();
 
         for (var index = 0; index < definition.Operations.Count; index++)
         {
@@ -115,11 +115,23 @@ internal sealed class ResponseEmitter
                 continue;
             }
 
-            if (!routes.Add(operation.Method + " " + _parameter.Replace(route, "{}")))
+            var segments = RouteConflicts.Segments(route);
+
+            if (!routes.TryGetValue((operation.Method, segments.Length), out var candidates))
             {
-                Unsupported(pointer, $"'{route}' matches the same requests as an earlier path and is not mocked");
+                routes.Add((operation.Method, segments.Length), candidates = []);
+            }
+
+            // Routing would fail such a request at runtime, so only the first of these paths is mocked.
+            var (earlier, _) = candidates.Find(candidate => RouteConflicts.Ambiguous(candidate.Segments, segments));
+
+            if (earlier is not null)
+            {
+                Unsupported(pointer, $"'{route}' matches the same requests as '{earlier}' and is not mocked");
                 continue;
             }
+
+            candidates.Add((route, segments));
 
             var number = index.ToString(CultureInfo.InvariantCulture);
             var (status, contentType, body) = Response(operation, pointer);
