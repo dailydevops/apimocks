@@ -66,7 +66,11 @@ public class BehaviorTests
         }
         """;
 
-    private static (Compilation Compiled, string Diagnostics) Generate(string code, string hosting = "")
+    private static (Compilation Compiled, string Diagnostics) Generate(
+        string code,
+        string hosting = "",
+        Spec? shop = null
+    )
     {
         var compilation = Harness.Compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(Usings + code));
 
@@ -77,7 +81,10 @@ public class BehaviorTests
 
         var driver = Harness
             .Driver(
-                [new Spec("shop.json", Specs.Document(Shop)), new Spec("billing.json", Specs.Document(Billing))],
+                [
+                    shop ?? new Spec("shop.json", Specs.Document(Shop)),
+                    new Spec("billing.json", Specs.Document(Billing)),
+                ],
                 hosting
             )
             .RunGeneratorsAndUpdateCompilation(compilation, out var compiled, out _);
@@ -91,9 +98,9 @@ public class BehaviorTests
         );
     }
 
-    private static Assembly Load(string code)
+    private static Assembly Load(string code, Spec? shop = null)
     {
-        var (compiled, _) = Generate(code);
+        var (compiled, _) = Generate(code, shop: shop);
         var problems = compiled.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning);
         using var stream = new MemoryStream();
 
@@ -151,6 +158,81 @@ public class BehaviorTests
                 StringComparison.Ordinal
             )
         );
+    }
+
+    [Test]
+    [Arguments("HEAD", "Head")]
+    [Arguments("OPTIONS", "Options")]
+    [Arguments("TRACE", "Trace")]
+    [Arguments("QUERY", "Query")]
+    [Arguments("LINK", "Method(\"link\")")]
+    public async Task Behavior_OfOneMethod_ConcernsOnlyThisMethod(
+        string method,
+        string rules,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        const string operation =
+            "{ 'parameters': [ { 'name': 'n', 'in': 'query', 'schema': { 'type': 'integer' } } ], "
+            + "'responses': { '200': { 'description': 'ok' } } }";
+        var document =
+            "{ 'openapi': '3.2.0', 'info': { 'title': 't', 'version': '1' }, 'paths': { '/a': { "
+            + $"'get': {operation}, 'head': {operation}, 'options': {operation}, 'trace': {operation}, "
+            + $"'query': {operation}, 'additionalOperations': {{ 'LINK': {operation} }} }} }} }}";
+        var assembly = Load(
+            $$"""
+            [MockBehavior]
+            public sealed class OneMethod : IMockBehavior
+            {
+                public void Configure(MockBehaviorBuilder mock) =>
+                    mock.{{rules}}.Parameters<long>(p => p.Name == "n").RejectWhen(n => n < 1, "must be 1 or greater");
+            }
+            """,
+            new Spec("shop.json", Specs.Json(document))
+        );
+
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
+        using var client = host.CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), new Uri("/a?n=0", UriKind.Relative));
+        using var rejected = await client.SendAsync(request, cancellationToken: cancellationToken);
+        using var other = await client.GetAsync(new Uri("/a?n=0", UriKind.Relative), cancellationToken);
+        var body = await rejected.Content.ReadAsStringAsync(cancellationToken: cancellationToken);
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That((int)rejected.StatusCode).IsEqualTo(400);
+        _ = await Assert.That((int)other.StatusCode).IsEqualTo(200);
+        if (method == "HEAD")
+        {
+            _ = await Assert.That(body).IsEmpty();
+        }
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("GE T")]
+    public async Task Behavior_OfAnInvalidMethod_StopsTheStart(
+        string method,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var assembly = Load(
+            $$"""
+            [MockBehavior]
+            public sealed class Invalid : IMockBehavior
+            {
+                public void Configure(MockBehaviorBuilder mock) =>
+                    mock.Method("{{method}}").Parameters<long>(p => true).RejectWhen(n => true, "x");
+            }
+            """
+        );
+
+        _ = await Assert
+            .That(async () => await StartAsync(assembly, cancellationToken: cancellationToken))
+            .Throws<InvalidOperationException>();
     }
 
     [Test]
