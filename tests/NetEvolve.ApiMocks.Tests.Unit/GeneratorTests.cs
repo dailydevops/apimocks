@@ -35,6 +35,23 @@ public class GeneratorTests
     }
 
     [Test]
+    public async Task Of_two_definitions_with_the_same_file_name_only_the_first_is_mocked()
+    {
+        var spec = Specs.Document("'/a': { 'get': { 'responses': { '200': { 'description': 'ok' } } } }");
+
+        var (_, diagnostics, errors) = Harness.Run(
+            "Container",
+            new Spec("/repo/v1/openapi.json", spec),
+            new Spec("/repo/v2/openapi.json", spec)
+        );
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(diagnostics).Contains("NAM0");
+        _ = await Assert.That(diagnostics).DoesNotContain("CS8785");
+        _ = await Assert.That(errors).IsEmpty();
+    }
+
+    [Test]
     public async Task Change_of_a_scenario_does_not_emit_definitions_again(
         CancellationToken cancellationToken = default
     )
