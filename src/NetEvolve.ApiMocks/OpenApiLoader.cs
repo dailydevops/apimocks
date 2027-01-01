@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.OpenApi;
 using Microsoft.OpenApi.Reader;
 using Microsoft.OpenApi.YamlReader;
@@ -49,6 +50,22 @@ internal static class OpenApiLoader
     }
 
     private static readonly Dictionary<string, string> _noFiles = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The regular expressions of Microsoft.OpenApi end after 100 ms of wall-clock time. On a busy machine that happens
+    /// to a harmless expression, so the definition is parsed again.
+    /// </summary>
+    internal static T RetryOnRegexTimeout<T>(Func<T> parse)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return parse();
+            }
+            catch (RegexMatchTimeoutException) when (attempt < 5) { }
+        }
+    }
 
     private static bool IsJson(string name) => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
 
@@ -105,10 +122,11 @@ internal static class OpenApiLoader
         try
         {
             // The tree which is already read is not written and parsed again. Without one the reader names the error.
-            (document, result) =
+            (document, result) = RetryOnRegexTimeout(() =>
                 raw is JsonObject
                     ? Read(new OpenApiJsonReader().Read(raw, new Uri(OpenApiConstants.BaseRegistryUri), settings))
-                    : Read(OpenApiDocument.Parse(text, isJson ? "json" : "yaml", settings));
+                    : Read(OpenApiDocument.Parse(text, isJson ? "json" : "yaml", settings))
+            );
         }
         catch (OpenApiUnsupportedSpecVersionException exception)
         {
