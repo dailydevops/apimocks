@@ -51,6 +51,7 @@ internal sealed class DtoEmitter
         _ = emitter._types.Add("I" + name + "Scenario");
         _ = emitter._types.Add("I" + name + "Behavior");
         _ = emitter._types.Add(name + "ScenarioBuilder");
+        _ = emitter._types.Add(name + "BehaviorBuilder");
         _ = emitter._types.Add(name + "Mock");
 
         return emitter.Run(name + "ScenarioBuilder");
@@ -82,6 +83,20 @@ internal sealed class DtoEmitter
         var members = new HashSet<string>(StringComparer.Ordinal)
         {
             builder,
+            // The members of the behavior builder, which uses the same names for the operations.
+            "Behavior",
+            "Delete",
+            "Get",
+            "Head",
+            "Method",
+            "Options",
+            "Parameters",
+            "Patch",
+            "Post",
+            "Put",
+            "Query",
+            "Rules",
+            "Trace",
             "AddTo",
             "Equals",
             "Finalize",
@@ -981,19 +996,24 @@ internal sealed class DtoEmitter
         return char.IsLetter(result[0]) ? result : "_" + result;
     }
 
-    /// <summary>A name which is free as it is and with the suffix <c>Builder</c>.</summary>
+    /// <summary>A name which is free as it is and with the suffixes <c>Builder</c> and <c>Rules</c>.</summary>
     private static string Member(HashSet<string> used, string name)
     {
         name = name.Length > 200 ? name.Substring(0, 200) : name;
         var result = name;
 
-        for (var suffix = 2; used.Contains(result) || used.Contains(result + "Builder"); suffix++)
+        for (
+            var suffix = 2;
+            used.Contains(result) || used.Contains(result + "Builder") || used.Contains(result + "Rules");
+            suffix++
+        )
         {
             result = name + suffix.ToString(CultureInfo.InvariantCulture);
         }
 
         _ = used.Add(result);
         _ = used.Add(result + "Builder");
+        _ = used.Add(result + "Rules");
 
         return result;
     }

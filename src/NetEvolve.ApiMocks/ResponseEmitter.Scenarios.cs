@@ -6,7 +6,8 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-/// <summary>Generates <c>I{Name}Behavior</c>, <c>I{Name}Scenario</c> and <c>{Name}ScenarioBuilder</c> of one definition.</summary>
+/// <summary>Generates <c>I{Name}Behavior</c>, <c>{Name}BehaviorBuilder</c>, <c>I{Name}Scenario</c> and
+/// <c>{Name}ScenarioBuilder</c> of one definition.</summary>
 internal sealed partial class ResponseEmitter
 {
     private const string Context = "global::Microsoft.AspNetCore.Http.HttpContext";
@@ -86,7 +87,7 @@ internal sealed partial class ResponseEmitter
 
         return $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
             + mock
-            + $"    public interface I{name}Behavior : {Runtime}IMockBehavior\n    {{\n    }}\n\n"
+            + Behaviors(definition, name, mocked)
             + $"    public interface I{name}Scenario\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
             + $"    public sealed class {builder}\n    {{\n        internal {builder}()\n        {{\n        }}\n\n"
             + members
@@ -96,10 +97,12 @@ internal sealed partial class ResponseEmitter
     }
 
     /// <summary>The class <c>Request</c>, what the predicate of <c>When</c> sees.</summary>
-    private string RequestType(ApiOperation operation, int index)
+    /// <summary>The parameters with their type and property name, which scenarios and behaviors share.</summary>
+    private IEnumerable<(ApiParameter Parameter, string Type, bool IsList, string Name)> Typed(
+        ApiOperation operation,
+        params string[] reserved
+    )
     {
-        var properties = new StringBuilder();
-        var assignments = new StringBuilder();
         var used = new HashSet<string>(StringComparer.Ordinal)
         {
             "Body",
@@ -112,10 +115,10 @@ internal sealed partial class ResponseEmitter
             "Request",
             "ToString",
         };
+        used.UnionWith(reserved);
 
         foreach (var (parameter, kind, isList, _) in Described(operation))
         {
-            var name = DtoEmitter.Unique(used, DtoEmitter.Pascal(parameter.Name, "Value"));
             var type = kind switch
             {
                 "WholeNumber" => "long",
@@ -127,6 +130,75 @@ internal sealed partial class ResponseEmitter
                 "DateTime" => "global::System.DateTimeOffset",
                 _ => "string",
             };
+
+            yield return (parameter, type, isList, DtoEmitter.Unique(used, DtoEmitter.Pascal(parameter.Name, "Value")));
+        }
+    }
+
+    /// <summary>The source of <c>{Name}BehaviorBuilder</c>.</summary>
+    private string Behaviors(ApiDefinition definition, string name, IReadOnlyList<(int Index, string Name)> mocked)
+    {
+        var builder = name + "BehaviorBuilder";
+        var members = new StringBuilder();
+        var types = new StringBuilder();
+
+        foreach (var (index, operation) in mocked)
+        {
+            var type = operation + "Rules";
+            var properties = new StringBuilder();
+            var operationOf = definition.Operations[index];
+
+            // Parameters without a kind are not checked, so no rule can concern them.
+            var unchecked_ = Described(operationOf).Where(static x => x.Kind is null).Select(static x => x.Parameter);
+            var skipped = new HashSet<ApiParameter>(unchecked_);
+
+            foreach (var (parameter, value, _, property) in Typed(operationOf, type))
+            {
+                if (skipped.Contains(parameter))
+                {
+                    continue;
+                }
+
+                // Without state in this class: only what a behavior uses is left after trimming.
+                _ = properties.Append(
+                    $"                public {Runtime}MockParameterRule<{value}> {property} =>\n"
+                        + $"                    _mock.Parameters<{value}>(static p =>\n"
+                        + $"                        p.Operation == {Literal(operation)}\n"
+                        + $"                        && p.Location == {Runtime}MockParameterLocation.{parameter.In}\n"
+                        + $"                        && p.Name == {Literal(parameter.Name)});\n\n"
+                );
+            }
+
+            if (properties.Length == 0)
+            {
+                continue;
+            }
+
+            _ = members.Append($"        public {type} {operation} => new {type}(this);\n\n");
+            _ = types.Append(
+                $"        public sealed class {type}\n        {{\n"
+                    + $"            private readonly {Runtime}MockBehaviorBuilder _mock;\n\n"
+                    + $"            internal {type}({Runtime}MockBehaviorBuilder mock) => _mock = mock;\n\n"
+                    + properties
+                    + "        }\n\n"
+            );
+        }
+
+        return $"    public interface I{name}Behavior\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
+            + $"    public sealed class {builder} : {Runtime}MockBehaviorBuilder\n    {{\n"
+            + $"        public {builder}(string behavior)\n            : base(behavior)\n        {{\n        }}\n\n"
+            + members
+            + types
+            + "    }\n\n";
+    }
+
+    private string RequestType(ApiOperation operation, int index)
+    {
+        var properties = new StringBuilder();
+        var assignments = new StringBuilder();
+        foreach (var (parameter, type0, isList, name) in Typed(operation))
+        {
+            var type = type0;
             var values =
                 $"{Runtime}MockRequest.Values<{type}>(context, {Runtime}MockParameterLocation.{parameter.In}, "
                 + $"{Literal(parameter.Name)}, {(isList ? "true" : "false")})";

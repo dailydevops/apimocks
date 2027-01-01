@@ -84,7 +84,9 @@ public class BehaviorFilterTests
         var builder = WebApplication.CreateSlimBuilder();
         _ = builder.WebHost.UseTestServer();
         await using var app = builder.Build();
-        _ = app.UseApiMocks(Operations, [], null, [new(new PositiveIds(rule))], Operations);
+        var behavior = new MockBehaviorBuilder("PositiveIds");
+        new PositiveIds(rule).Configure(behavior);
+        _ = app.UseApiMocks(Operations, [], null, [new(behavior)], Operations);
         await app.StartAsync(cancellationToken: cancellationToken);
         using var client = app.GetTestClient();
 

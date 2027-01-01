@@ -220,8 +220,8 @@ with 400 and the valid names.
 
 ## Behaviors
 
-A behavior is a rule for all operations, whatever scenario is active. It is a class with `[MockBehavior]`, a
-parameterless constructor and `IMockBehavior`:
+A behavior is a rule for all operations, whatever scenario is active. It is a class with a parameterless
+constructor which implements `IMockBehavior`. No attribute is needed:
 
 ```csharp
 namespace Shop.Mock;
@@ -229,7 +229,6 @@ namespace Shop.Mock;
 using System;
 using NetEvolve.ApiMocks.Runtime;
 
-[MockBehavior]
 public sealed class PositiveIds : IMockBehavior
 {
     public void Configure(MockBehaviorBuilder mock) =>
@@ -284,23 +283,38 @@ A rule which matches no parameter, a rule without `RejectWhen` and a behavior wi
 
 ### Definitions and operations
 
-A class which implements only `IMockBehavior` applies to all definitions. With the generated interface
-`I<Name>Behavior` it applies to those definitions only; several are possible and one `Configure` serves all of them:
+A class which implements `IMockBehavior` applies to all definitions. One which implements the generated
+`I<Name>Behavior` applies to that definition only and configures `<Name>BehaviorBuilder`, with one `Configure` per
+interface:
 
 | Interfaces of the class | Applies to |
 |---|---|
 | `IMockBehavior` | all definitions |
 | `IOrdersBehavior` | `Orders` only |
-| `IOrdersBehavior, IPaymentsBehavior` | exactly these two |
+| `IOrdersBehavior, IPaymentsBehavior` | exactly these two, each with its own rules |
+
+The typed builder has a member per operation and parameter. A name which the definition does not have breaks the
+build, and the type of the value comes from the definition:
 
 ```csharp
-[MockBehavior]
 public sealed class PositiveIds : IOrdersBehavior, IPaymentsBehavior
 {
-    public void Configure(MockBehaviorBuilder mock) =>
-        mock.Parameters<long>(p => p.Name == "id").RejectWhen(id => id < 1, "must be 1 or greater");
+    public void Configure(OrdersBehaviorBuilder mock)
+    {
+        mock.GetOrder.Id.RejectWhen(id => id < 1, "must be 1 or greater");
+
+        // The members of MockBehaviorBuilder work as well, for all operations of Orders.
+        mock.Get.Parameters<long>(p => p.Name == "id").RejectWhen(id => id < 1, "must be 1 or greater");
+    }
+
+    public void Configure(PaymentsBehaviorBuilder mock) =>
+        mock.GetPayment.Id.RejectWhen(id => id < 1, "must be 1 or greater");
 }
 ```
+
+A class which implements `IMockBehavior` and `I<Name>Behavior` has both kinds of rules. Classes are also found through a
+base class or an own interface; abstract classes are not registered, their subclasses are. To switch a behavior off,
+remove the interface or exclude the file.
 
 `Get`, `Post`, `Put`, `Patch`, `Delete`, `Head`, `Options`, `Trace` and `Query` limit a rule to one HTTP method,
 `Method("LINK")` to any other one, such as those of `additionalOperations`. The filter sees `Operation`, `Method` (upper case), `Path` (as in the definition, with

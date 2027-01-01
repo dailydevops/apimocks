@@ -20,11 +20,9 @@ internal sealed class MockBehaviorCatalog
         var described = operations.Where(operation => operation.Name is not null).ToArray();
         var checks = new Dictionary<string, List<Func<HttpContext, MockReply?>>>(StringComparer.Ordinal);
 
-        foreach (var (behavior, definitions) in behaviors)
+        foreach (var (builder, definitions) in behaviors)
         {
-            var name = behavior.GetType().Name;
-            var builder = new MockBehaviorBuilder(name);
-            behavior.Configure(builder);
+            var name = builder.Behavior;
 
             if (builder.Rules.Count == 0)
             {

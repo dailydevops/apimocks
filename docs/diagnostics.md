@@ -69,7 +69,7 @@ not checked.
 
 ## NAM0014
 
-Error. A class marked with `[MockBehavior]` cannot be created: it is abstract, generic, not visible to the project or
+Error. A class which implements a behavior interface cannot be created: it is generic, not visible to the project or
 has no parameterless constructor.
 
 ## NAM1001

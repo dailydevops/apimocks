@@ -57,7 +57,6 @@ public class BehaviorTests
 
     // The example of issue #83, exactly as written.
     private const string PositiveIds = """
-        [MockBehavior]
         public sealed class PositiveIds : IMockBehavior
         {
             public void Configure(MockBehaviorBuilder mock) =>
@@ -183,7 +182,6 @@ public class BehaviorTests
             + $"'query': {operation}, 'additionalOperations': {{ 'LINK': {operation} }} }} }} }}";
         var assembly = Load(
             $$"""
-            [MockBehavior]
             public sealed class OneMethod : IMockBehavior
             {
                 public void Configure(MockBehaviorBuilder mock) =>
@@ -221,7 +219,6 @@ public class BehaviorTests
 
         var assembly = Load(
             $$"""
-            [MockBehavior]
             public sealed class Invalid : IMockBehavior
             {
                 public void Configure(MockBehaviorBuilder mock) =>
@@ -281,29 +278,30 @@ public class BehaviorTests
     }
 
     [Test]
-    [Arguments("IMockBehavior", 400, 400)]
-    [Arguments("IshopBehavior", 400, 200)]
-    [Arguments("IbillingBehavior", 200, 400)]
-    [Arguments("IshopBehavior, IbillingBehavior", 400, 400)]
+    [Arguments("IMockBehavior", "Mock", 400, 400)]
+    [Arguments("IshopBehavior", "shopBehaviorBuilder", 400, 200)]
+    [Arguments("IbillingBehavior", "billingBehaviorBuilder", 200, 400)]
+    [Arguments("IshopBehavior, IbillingBehavior", "shopBehaviorBuilder billingBehaviorBuilder", 400, 400)]
     public async Task Behavior_AppliesToTheDefinitionsOfItsInterfaces(
         string interfaces,
+        string builders,
         int shop,
         int billing,
         CancellationToken cancellationToken = default
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(builders);
 
-        var assembly = Load(
-            $$"""
-            [MockBehavior]
-            public sealed class Scoped : {{interfaces}}
-            {
-                public void Configure(MockBehaviorBuilder mock) =>
-                    mock.Parameters<long>(p => p.Name == "id").RejectWhen(id => id < 1, "no");
-            }
-            """
+        var methods = string.Concat(
+            builders
+                .Split(' ')
+                .Select(builder =>
+                    $"public void Configure({(builder == "Mock" ? "MockBehaviorBuilder" : builder)} mock) => "
+                    + "mock.Parameters<long>(p => p.Name == \"id\").RejectWhen(id => id < 1, \"no\");\n"
+                )
         );
+        var assembly = Load($"public sealed class Scoped : {interfaces} {{ {methods} }}");
         await using var first = await StartAsync(assembly, cancellationToken: cancellationToken);
         await using var second = await StartAsync(assembly, "billing", cancellationToken: cancellationToken);
 
@@ -323,7 +321,6 @@ public class BehaviorTests
 
         var assembly = Load(
             """
-            [MockBehavior]
             public sealed class OnlyOrder : IMockBehavior
             {
                 public void Configure(MockBehaviorBuilder mock) =>
@@ -351,7 +348,6 @@ public class BehaviorTests
         await using var host = await StartAsync(
             Load(
                 """
-                [MockBehavior]
                 public sealed class Gone : IMockBehavior
                 {
                     public void Configure(MockBehaviorBuilder mock) =>
@@ -375,7 +371,6 @@ public class BehaviorTests
 
         var assembly = Load(
             """
-            [MockBehavior]
             public sealed class Types : IMockBehavior
             {
                 public void Configure(MockBehaviorBuilder mock)
@@ -448,7 +443,6 @@ public class BehaviorTests
 
         var assembly = Load(
             """
-            [MockBehavior]
             public sealed class Counting : IMockBehavior
             {
                 public static int Calls;
@@ -473,30 +467,42 @@ public class BehaviorTests
     [Test]
     [Arguments(
         "IMockBehavior",
+        "MockBehaviorBuilder",
         """mock.Parameters<long>(p => p.Name == "none").RejectWhen(id => true, "no");""",
         "matches no parameter"
     )]
     [Arguments(
         "IbillingBehavior",
+        "billingBehaviorBuilder",
         """mock.Parameters<long>(p => p.Name == "itemId").RejectWhen(id => true, "no");""",
         "matches no parameter"
     )]
     [Arguments(
         "IMockBehavior",
+        "MockBehaviorBuilder",
         """mock.Parameters<Guid>(p => true).RejectWhen(id => true, "no");""",
         "matches no parameter"
     )]
-    [Arguments("IMockBehavior", """mock.Parameters<long>(p => true);""", "RejectWhen")]
-    [Arguments("IMockBehavior", "", "has no rule")]
-    [Arguments("IMockBehavior", """mock.Parameters<decimal>(p => true).RejectWhen(id => true, "no");""", "Decimal")]
-    public async Task Behavior_WithoutEffect_FailsAtStartup(string interfaces, string rule, string message)
+    [Arguments("IMockBehavior", "MockBehaviorBuilder", """mock.Parameters<long>(p => true);""", "RejectWhen")]
+    [Arguments("IMockBehavior", "MockBehaviorBuilder", "", "has no rule")]
+    [Arguments(
+        "IMockBehavior",
+        "MockBehaviorBuilder",
+        """mock.Parameters<decimal>(p => true).RejectWhen(id => true, "no");""",
+        "Decimal"
+    )]
+    public async Task Behavior_WithoutEffect_FailsAtStartup(
+        string interfaces,
+        string builder,
+        string rule,
+        string message
+    )
     {
         var assembly = Load(
             $$"""
-            [MockBehavior]
             public sealed class Useless : {{interfaces}}
             {
-                public void Configure(MockBehaviorBuilder mock) { {{rule}} }
+                public void Configure({{builder}} mock) { {{rule}} }
             }
             """
         );
@@ -509,11 +515,9 @@ public class BehaviorTests
     }
 
     [Test]
+    [Arguments("public sealed class B<T> : IMockBehavior { public void Configure(MockBehaviorBuilder m) { } }")]
     [Arguments(
-        "[MockBehavior] public abstract class B : IMockBehavior { public abstract void Configure(MockBehaviorBuilder m); }"
-    )]
-    [Arguments(
-        "[MockBehavior] public sealed class B : IMockBehavior { private B() { } public void Configure(MockBehaviorBuilder m) { } }"
+        "public sealed class B : IMockBehavior { private B() { } public void Configure(MockBehaviorBuilder m) { } }"
     )]
     public async Task Generate_InvalidBehavior_ReportsDiagnostic(
         string code,
@@ -535,14 +539,167 @@ public class BehaviorTests
             .IsFalse();
     }
 
+    private const string Rule =
+        """public void Configure(shopBehaviorBuilder mock) => mock.GetOrder.Id.RejectWhen(id => id < 1, "no");""";
+
     [Test]
-    public async Task Behavior_WithoutInterface_FailsAtStartup()
+    [Arguments($"public sealed class B : IshopBehavior {{ {Rule} }}")]
+    [Arguments($"public abstract class Base : IshopBehavior {{ {Rule} }} public sealed class B : Base;")]
+    [Arguments($"public interface IMine : IshopBehavior; public sealed class B : IMine {{ {Rule} }}")]
+    [Arguments($"public sealed class B : Shop.Mocks.shop.IshopBehavior {{ {Rule} }}")]
+    [Arguments($"public sealed class B : global::Shop.Mocks.shop.IshopBehavior {{ {Rule} }}")]
+    [Arguments($"public partial class B {{ {Rule} }} public partial class B : IshopBehavior;")]
+    [Arguments(
+        $"public partial class B : System.IDisposable {{ public void Dispose() {{ }} }} public partial class B : IshopBehavior {{ {Rule} }}"
+    )]
+    [Arguments($"public sealed record B : IshopBehavior {{ {Rule} }}")]
+    [Arguments($"public struct B : IshopBehavior {{ {Rule} }}")]
+    public async Task Behavior_IsFoundByItsInterface(string code, CancellationToken cancellationToken = default)
     {
-        var assembly = Load("[MockBehavior] public sealed class Plain;");
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var exception = await Assert.That(async () => await StartAsync(assembly)).Throws<InvalidOperationException>();
+        await using var host = await StartAsync(Load(code), cancellationToken: cancellationToken);
 
-        _ = await Assert.That(exception!.Message).Contains("'Plain' does not implement IMockBehavior");
+        var (status, _, _) = await GetAsync(host, "/orders/0", cancellationToken: cancellationToken);
+
+        _ = await Assert.That(status).IsEqualTo(400);
+    }
+
+    [Test]
+    [Arguments("using Mine = Shop.Mocks.shop.IshopBehavior;")]
+    [Arguments("global using Mine = Shop.Mocks.shop.IshopBehavior;")]
+    public async Task Behavior_IsFoundThroughAnAlias(string alias, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var driver = Harness
+            .Driver([new Spec("shop.json", Specs.Document(Shop))])
+            .RunGeneratorsAndUpdateCompilation(
+                Harness.Compilation.AddSyntaxTrees(
+                    CSharpSyntaxTree.ParseText(
+                        $"{alias}\npublic sealed class B : Mine {{ public void Configure(Shop.Mocks.shop.shopBehaviorBuilder mock) {{ }} }}",
+                        cancellationToken: cancellationToken
+                    )
+                ),
+                out _,
+                out _,
+                cancellationToken
+            );
+        var registration = driver
+            .GetRunResult()
+            .GeneratedTrees.Single(tree => tree.FilePath.EndsWith("ApiMocksBehaviors.g.cs", StringComparison.Ordinal))
+            .ToString();
+
+        _ = await Assert.That(registration).Contains("new global::B()");
+    }
+
+    [Test]
+    public async Task Behavior_OfAForeignInterfaceWithTheSameName_HasNoEffect(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var assembly = Load(
+            "public interface IshopBehavior; public sealed class B : Shop.Mocks.shop.IshopBehavior "
+                + $"{{ {Rule} }} public sealed class C : global::IshopBehavior;".Replace(
+                    "namespace_ ",
+                    string.Empty,
+                    StringComparison.Ordinal
+                )
+        );
+
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
+
+        var (status, _, _) = await GetAsync(host, "/orders/0", cancellationToken: cancellationToken);
+
+        _ = await Assert.That(status).IsEqualTo(400);
+    }
+
+    [Test]
+    [Arguments("mock.GetOrder.None")]
+    [Arguments("mock.None.Id")]
+    public async Task TypedBuilder_UnknownMember_FailsTheBuild(
+        string member,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (compiled, _) = Generate(
+            $"public sealed class B : IshopBehavior {{ public void Configure(shopBehaviorBuilder mock) => _ = {member}; }}"
+        );
+
+        _ = await Assert
+            .That(
+                compiled
+                    .GetDiagnostics(cancellationToken: cancellationToken)
+                    .Count(d => d.Severity == DiagnosticSeverity.Error)
+            )
+            .IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TypedBuilder_HasTypedParameters(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var assembly = Load(
+            """
+            public sealed class B : IshopBehavior
+            {
+                public void Configure(shopBehaviorBuilder mock)
+                {
+                    mock.GetItem.OwnerId.RejectWhen((int id) => id < 1, "no");
+                    mock.GetItem.XTenantId.RejectWhen((long id) => id < 1, "no");
+                    mock.Get.Parameters<double>(p => p.Name == "ratio").RejectWhen(x => x < 0, "no");
+                }
+            }
+            """
+        );
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
+
+        using var assert = Assert.Multiple();
+        _ = await Assert
+            .That((await GetAsync(host, "/items/0?ownerId=0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(400);
+        _ = await Assert
+            .That((await GetAsync(host, "/items/0", "0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(400);
+        _ = await Assert
+            .That((await GetAsync(host, "/items/0", cancellationToken: cancellationToken)).Status)
+            .IsEqualTo(200);
+    }
+
+    [Test]
+    public async Task TypedBuilder_MembersAreReservedForOperations(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var names = typeof(Runtime.MockBehaviorBuilder)
+            .GetMembers(BindingFlags.Public | BindingFlags.Instance)
+            .Where(member => member is not ConstructorInfo and not MethodInfo { IsSpecialName: true })
+            .Select(member => member.Name)
+            .Distinct()
+            .ToArray();
+        var operations = string.Join(
+            ", ",
+            names.Select(name =>
+                $"'/{name}': {{ 'get': {{ 'operationId': '{name}', 'parameters': [ {{ 'name': 'n', 'in': 'query', "
+                + "'schema': { 'type': 'integer' } } ], 'responses': { '200': { 'description': 'ok' } } } }"
+            )
+        );
+        var (compiled, diagnostics) = Generate(string.Empty, shop: new Spec("shop.json", Specs.Document(operations)));
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(diagnostics).IsEmpty();
+        _ = await Assert
+            .That(
+                compiled
+                    .GetDiagnostics(cancellationToken: cancellationToken)
+                    .Where(d => d.Severity >= DiagnosticSeverity.Warning)
+            )
+            .IsEmpty();
     }
 
     [Test]
