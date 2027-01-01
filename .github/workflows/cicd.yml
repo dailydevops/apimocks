@@ -37,4 +37,6 @@ jobs:
       solution: ./ApiMocks.slnx
       # No packages are built until NuGet publishing is enabled (issue #28).
       requirePackages: false
-    secrets: inherit
+    secrets:
+      FETCH_TOKEN: ${{ secrets.FETCH_TOKEN }}
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
