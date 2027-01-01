@@ -1,0 +1,3 @@
+# The copy of the definition, about 14.7 MB. Load it with: dotnet build -t:UpdateApiMocksSpecs
+specs/*
+!specs/apimocks.lock.json
