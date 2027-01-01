@@ -6,7 +6,16 @@
     <MockHttps>true</MockHttps>
     <!-- No package is published yet (issue #28), the version comes from a local feed, see README.md. -->
     <ApiMocksVersion Condition="'$(ApiMocksVersion)' == ''">0.0.0-local</ApiMocksVersion>
+
+    <!-- Writes the generated code into the folder Generated, to read it. It is not committed.
+         Switch it off with -p:EmitCompilerGeneratedFiles=false. -->
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <CompilerGeneratedFilesOutputPath>Generated</CompilerGeneratedFilesOutputPath>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The compiler has these files already. -->
+    <Compile Remove="Generated/**" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="NetEvolve.ApiMocks" Version="$(ApiMocksVersion)" />
     <!-- A fixed commit of github/rest-api-description (MIT). Only specs/apimocks.lock.json is checked in. -->

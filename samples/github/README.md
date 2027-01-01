@@ -34,6 +34,11 @@ curl https://localhost:8080/repos/octocat/hello/issues/comments/0               
 
 Trusting the development certificate is described in [HTTPS](../../docs/usage.md#https).
 
+## Generated code
+
+The build writes the generated code to `Generated/`, which is not committed. Switch it off with
+`-p:EmitCompilerGeneratedFiles=false`.
+
 ## What to expect
 
 - The first build takes minutes, not seconds: about 2 minutes on a machine with 4 threads, longer under load.
