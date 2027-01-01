@@ -163,8 +163,8 @@ Generated values are always the same, never random, so tests are reproducible. R
 
 ### Behaviors
 
-Rules for all operations, such as "IDs below 1 are answered with 400", are classes with `[MockBehavior]` and
-`IMockBehavior`. The generated `I{Name}Behavior` limits one to definitions. They run after the validation and before
+Rules for all operations, such as "IDs below 1 are answered with 400", are classes which implement
+`IMockBehavior`. The generated `I{Name}Behavior` with its typed `{Name}BehaviorBuilder` limits one to a definition. They run after the validation and before
 scenarios, which cannot switch them off. The parameters they concern are resolved once at startup.
 
 ### Scenario selection
