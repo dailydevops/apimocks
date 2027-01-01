@@ -616,7 +616,8 @@ internal sealed partial class ResponseEmitter
             }
 
             // An example of another kind is sent as written, ExampleValidator has reported it.
-            if (JsonNode.Parse(text) is not JsonObject members)
+            // Generated levels plus an embedded example exceed the default depth of 64.
+            if (JsonNode.Parse(text, documentOptions: new() { MaxDepth = 256 }) is not JsonObject members)
             {
                 return text;
             }

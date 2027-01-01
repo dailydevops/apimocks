@@ -26,7 +26,12 @@ internal sealed partial class ResponseEmitter
         "DateTime",
     ];
 
+    // Bounds the work for schemas which reference each other many times without describing a value.
+    private const int MaxMemberVisits = 10_000;
+
     private bool _describeBodies;
+    private int _memberVisits;
+    private bool _membersCut;
 
     private string BodyMembers(ApiOperation operation)
     {
@@ -42,7 +47,18 @@ internal sealed partial class ResponseEmitter
 
         var members = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        _memberVisits = 0;
+        _membersCut = false;
         Walk(schema, new List<string>(), new HashSet<string>(StringComparer.Ordinal), members, seen);
+
+        if (_membersCut)
+        {
+            Unsupported(
+                "#/paths/" + Escape(operation.Path),
+                $"the request body of {operation.Method} {operation.Path} is too large or too deep, "
+                    + "member rules of behaviors do not see all of its members"
+            );
+        }
 
         // Separators as MockMemberRule reads them.
         return members.Count == 0
@@ -58,8 +74,9 @@ internal sealed partial class ResponseEmitter
         HashSet<string> seen
     )
     {
-        if (members.Count >= MaxMembers || path.Count > MaxMemberDepth)
+        if (++_memberVisits > MaxMemberVisits || path.Count > MaxMemberDepth)
         {
+            _membersCut = true;
             return;
         }
 
@@ -108,7 +125,14 @@ internal sealed partial class ResponseEmitter
 
             if (seen.Add(entry))
             {
-                members.Add(entry);
+                if (members.Count < MaxMembers)
+                {
+                    members.Add(entry);
+                }
+                else
+                {
+                    _membersCut = true;
+                }
             }
         }
     }

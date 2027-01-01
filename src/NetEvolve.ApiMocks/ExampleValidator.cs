@@ -21,6 +21,7 @@ internal sealed class ExampleValidator
 
     private readonly Dictionary<string, ApiSchema> _components;
     private readonly List<ApiDiagnostic> _diagnostics;
+    private readonly Dictionary<string, JsonNode?> _enumValues = new(StringComparer.Ordinal);
     private int _steps;
     private int _total;
     private bool _patternTooExpensive;
@@ -166,14 +167,14 @@ internal sealed class ExampleValidator
     /// <summary>Why the value does not fit, <see langword="null"/> if it does.</summary>
     private string? Contradiction(ApiSchema written, JsonNode? value, int depth)
     {
-        _total += 1 + written.Enum.Count;
+        var schema = Follow(written);
+        // The followed schema: a referenced 'enum' costs as much as a written one.
+        _total += 1 + schema.Enum.Count;
 
-        if (++_steps > MaxSteps || depth > MaxDepth)
+        if (++_steps > MaxSteps || depth > MaxDepth || _total > MaxTotalSteps)
         {
             return "the example is too large or its schema too deep to be checked";
         }
-
-        var schema = Follow(written);
         var kind = value?.GetValueKind() ?? JsonValueKind.Null;
 
         if (kind == JsonValueKind.Null)
@@ -183,7 +184,7 @@ internal sealed class ExampleValidator
                 : "the value must not be null";
         }
 
-        if (schema.Enum.Count > 0 && !schema.Enum.Any(x => Equal(JsonNode.Parse(x), value)))
+        if (schema.Enum.Count > 0 && !schema.Enum.Any(x => Equal(EnumValue(x), value)))
         {
             return "the value is not one of 'enum'";
         }
@@ -218,6 +219,16 @@ internal sealed class ExampleValidator
             _ when kind == JsonValueKind.Number => Number(schema, value!),
             _ => null,
         };
+    }
+
+    private JsonNode? EnumValue(string text)
+    {
+        if (!_enumValues.TryGetValue(text, out var node))
+        {
+            _enumValues.Add(text, node = JsonNode.Parse(text));
+        }
+
+        return node;
     }
 
     private static bool Fits(ApiType type, JsonValueKind kind, JsonNode value) =>
