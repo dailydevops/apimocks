@@ -451,4 +451,5 @@ additional `Port`.
 - **One architecture per image:** the image has the architecture of the machine which builds it. Build x64 on x64 and
   arm64 on arm64 (both are tested in CI). There is no combined multi-arch manifest; push each image under its own tag,
   for example with `-p:ContainerImageTag=1.0-arm64`.
+- `nuget.config`, `global.json` and the `AdditionalFiles` of the project are not published, also if they are content.
 - The image contains no shell, check health from outside over HTTPS, or HTTP without `MockHttps`.

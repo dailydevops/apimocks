@@ -23,6 +23,9 @@ cp "$repository/global.json" .
 echo '<Project />' > Directory.Build.props
 echo '<Project />' > Directory.Build.targets
 echo '<Project />' > Directory.Packages.props
+# Stands for a referenced file of a definition: the Web SDK would publish it.
+echo '{}' > fragment.json
+sed -i 's|</Project>|<ItemGroup><AdditionalFiles Include="fragment.json" /></ItemGroup></Project>|' Shop.Mock.csproj
 cat > nuget.config <<XML
 <configuration><packageSources><clear />
   <add key="local" value="$work/feed" />
@@ -75,6 +78,8 @@ files="$(docker export "$container" | tar -t)"
 definitions="$(grep -E '(^|/)(orders|payments)\.(json|yaml)$|apimocks\.lock\.json' <<< "$files" || true)"
 ! grep -E '\.(dbg|pdb)$' <<< "$files" || { echo 'debug symbols are in the image'; exit 1; }
 [[ -z "$definitions" ]] || { echo "definitions are in the image: $definitions"; exit 1; }
+! grep -iE '(^|/)(nuget\.config|global\.json|fragment\.json)$' <<< "$files" ||
+  { echo 'files of the build are in the image'; exit 1; }
 ! grep -E '\.(key|pfx|p12)$' <<< "$files" || { echo 'a private key is in the image'; exit 1; }
 # A file and not a pipe: grep may stop reading early, which pipefail would turn into "not found".
 docker export -o "$work/image.tar" "$container"

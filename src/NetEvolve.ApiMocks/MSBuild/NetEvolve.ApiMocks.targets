@@ -38,6 +38,14 @@
     <Content Remove="@(ApiMocksSpec->'specs/%(Name).json');@(ApiMocksSpec->'specs/%(Name).yaml')" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(MockHosting)' == 'Container'">
+    <!-- Nothing of the build belongs into the image: referenced files of a definition are AdditionalFiles, and a
+         nuget.config can contain credentials. The names are compared without case. -->
+    <Content Remove="@(AdditionalFiles)" />
+    <Content Remove="@(Content->WithMetadataValue('Filename', 'nuget')->WithMetadataValue('Extension', '.config'))" />
+    <Content Remove="@(Content->WithMetadataValue('Filename', 'global')->WithMetadataValue('Extension', '.json'))" />
+  </ItemGroup>
+
   <Target Name="_ApiMocksUrlSpecs">
     <ItemGroup>
       <_ApiMocksUrlSpec Include="@(ApiMocksSpec)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '\A[A-Za-z][A-Za-z0-9+.\-]+://'))" />
