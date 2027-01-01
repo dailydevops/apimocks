@@ -17,7 +17,16 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- No package is published yet (issue #28), the version comes from the local feed. -->
     <ApiMocksVersion Condition="'$(ApiMocksVersion)' == ''">0.0.0-smoke</ApiMocksVersion>
+
+    <!-- Writes the generated code into the folder Generated, to read it. It is not committed.
+         Switch it off with -p:EmitCompilerGeneratedFiles=false. -->
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <CompilerGeneratedFilesOutputPath>Generated</CompilerGeneratedFilesOutputPath>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The compiler has these files already. -->
+    <Compile Remove="Generated/**" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="NetEvolve.ApiMocks" Version="$(ApiMocksVersion)" />
     <ApiMocksSpec Include="orders.yaml" Name="Orders" />
