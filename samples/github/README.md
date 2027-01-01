@@ -8,23 +8,19 @@ A mock of a large, real definition, [GitHub's REST API description](https://gith
 
 ## Start it
 
-No package is published yet ([#28](https://github.com/dailydevops/apimocks/issues/28)). From the root of a clone, pack
-them into a local folder and add it as a source:
+No package is published yet ([#28](https://github.com/dailydevops/apimocks/issues/28)). In the repository the sample
+uses the sources of `src` instead. In this folder, build the generator, load the definition once (about 14.7 MB, it is
+not checked in) and start the mock:
 
 ```bash
-for project in NetEvolve.ApiMocks NetEvolve.ApiMocks.Runtime; do
-  dotnet pack "src/$project" -c Release -o "$HOME/apimocks-feed" -p:IsPackable=true -p:Version=0.0.0-local
-done
-dotnet nuget add source "$HOME/apimocks-feed" --name apimocks-local
-```
-
-Then, in this folder, load the definition once (about 14.7 MB, it is not checked in) and start the mock:
-
-```bash
+dotnet build ../../src/NetEvolve.ApiMocks
 dotnet build -t:UpdateApiMocksSpecs
 dotnet dev-certs https
 dotnet run -c Release
 ```
+
+Until the definition is loaded, a build of the whole solution `ApiMocks.slnx` fails for this sample. The solution filter
+`ApiMocks.slnf` leaves the samples out.
 
 ```bash
 curl https://localhost:8080/repos/octocat/hello

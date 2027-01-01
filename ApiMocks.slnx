@@ -1,4 +1,8 @@
 <Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/container/Shop.Mock.csproj" />
+    <Project Path="samples/github/GitHub.Mock.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/NetEvolve.ApiMocks/NetEvolve.ApiMocks.csproj" />
     <Project Path="src/NetEvolve.ApiMocks.Runtime/NetEvolve.ApiMocks.Runtime.csproj" />

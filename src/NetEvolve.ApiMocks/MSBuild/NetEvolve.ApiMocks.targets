@@ -1,4 +1,9 @@
 <Project>
+  <!-- The generator and its dependencies, which the spec task loads too. The samples of the repository set another folder. -->
+  <PropertyGroup Condition="'$(_ApiMocksAnalyzerFolder)' == ''">
+    <_ApiMocksAnalyzerFolder>$(MSBuildThisFileDirectory)../analyzers/dotnet/cs</_ApiMocksAnalyzerFolder>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- A definition is an AdditionalFiles item marked as such, other AdditionalFiles are left alone. -->
     <AdditionalFiles Include="@(ApiMocksSpec)" ApiMocksSpec="true" />
@@ -31,8 +36,8 @@
        dotnet build -t:UpdateApiMocksSpecs [-p:Spec=Name] -->
   <UsingTask TaskName="NetEvolve.ApiMocks.ApiMocksSpecs" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>
-      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Memory.dll" />
-      <Reference Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/System.Text.Json.dll" />
+      <Reference Include="$(_ApiMocksAnalyzerFolder)/System.Memory.dll" />
+      <Reference Include="$(_ApiMocksAnalyzerFolder)/System.Text.Json.dll" />
       <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)ApiMocksSpecs.cs" />
     </Task>
   </UsingTask>
@@ -85,12 +90,7 @@
     Inputs="$(MSBuildAllProjects);$(IntermediateOutputPath)apimocks.specs.state;@(_ApiMocksSpecCopy);$(MSBuildProjectDirectory)/specs/apimocks.lock.json"
     Outputs="$(IntermediateOutputPath)apimocks.specs.verified"
   >
-    <NetEvolve.ApiMocks.ApiMocksSpecs
-      Condition="'@(_ApiMocksUrlSpec)' != ''"
-      ProjectDirectory="$(MSBuildProjectDirectory)"
-      Specs="@(_ApiMocksUrlSpec)"
-      GeneratorFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
-    >
+    <NetEvolve.ApiMocks.ApiMocksSpecs Condition="'@(_ApiMocksUrlSpec)' != ''" ProjectDirectory="$(MSBuildProjectDirectory)" Specs="@(_ApiMocksUrlSpec)" GeneratorFolder="$(_ApiMocksAnalyzerFolder)">
       <Output TaskParameter="Warned" PropertyName="_ApiMocksSpecWarned" />
     </NetEvolve.ApiMocks.ApiMocksSpecs>
     <!-- Without the stamp the next build checks again, so that a warning does not disappear. -->
@@ -98,13 +98,7 @@
   </Target>
 
   <Target Name="UpdateApiMocksSpecs" DependsOnTargets="_ApiMocksUrlSpecs">
-    <NetEvolve.ApiMocks.ApiMocksSpecs
-      ProjectDirectory="$(MSBuildProjectDirectory)"
-      Specs="@(_ApiMocksUrlSpec)"
-      Update="true"
-      GeneratorFolder="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs"
-      Only="$(Spec)"
-    />
+    <NetEvolve.ApiMocks.ApiMocksSpecs ProjectDirectory="$(MSBuildProjectDirectory)" Specs="@(_ApiMocksUrlSpec)" Update="true" GeneratorFolder="$(_ApiMocksAnalyzerFolder)" Only="$(Spec)" />
   </Target>
 
   <!-- PublishAot set here would be too late for restore, so the settings stay in the project and are only checked. -->
