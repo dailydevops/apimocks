@@ -452,4 +452,5 @@ additional `Port`.
   arm64 on arm64 (both are tested in CI). There is no combined multi-arch manifest; push each image under its own tag,
   for example with `-p:ContainerImageTag=1.0-arm64`.
 - `nuget.config`, `global.json` and the `AdditionalFiles` of the project are not published, also if they are content.
+- The Web SDK writes no `web.config` and no manifest of static web assets: the mock serves no static files.
 - The image contains no shell, check health from outside over HTTPS, or HTTP without `MockHttps`.

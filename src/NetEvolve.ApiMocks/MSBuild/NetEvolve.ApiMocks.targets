@@ -15,6 +15,13 @@
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
 
+  <!-- The generated entry point serves no static files and does not run behind IIS: without these the Web SDK writes an
+       empty manifest of static web assets and a web.config into the image. -->
+  <PropertyGroup Condition="'$(MockHosting)' == 'Container'">
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(MockHosting)' == 'Container'">
     <ContainerPort Include="8080" Type="tcp" />
     <ContainerPort Include="@(ApiMocksSpec->'%(Port)'->Distinct())" Exclude="8080" Type="tcp" />
