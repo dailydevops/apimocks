@@ -214,7 +214,8 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
                     return (
                         Definition: OpenApiLoader.Load(fileName, item.Text, item.Path, texts),
                         Name: item.Name.Length > 0 ? item.Name : System.IO.Path.GetFileNameWithoutExtension(fileName),
-                        item.Port
+                        item.Port,
+                        Source: item.Path
                     );
                 }
             );
@@ -262,7 +263,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
 
         // The sources of a definition are an output of their own: unchanged ones are not parsed again.
         var names = emitted
-            .Select(static (item, _) => (item.Name, Path: item.Definition.Name))
+            .Select(static (item, _) => (item.Name, Path: item.Source))
             .Collect()
             .Select(static (all, _) => new EquatableArray<(string Name, string Path)>(all));
 
@@ -288,11 +289,12 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
         ApiDefinition Definition,
         string Name,
         string Port,
+        string Source,
         (string Space, DtoResult Dtos, ResponseResult Responses)? Code
     );
 
     private static Emitted Generate(
-        (ApiDefinition Definition, string Name, string Port) input,
+        (ApiDefinition Definition, string Name, string Port, string Source) input,
         string rootNamespace,
         BodyRules rules,
         CancellationToken token
@@ -300,12 +302,12 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
     {
         token.ThrowIfCancellationRequested();
 
-        var (definition, name, port) = input;
+        var (definition, name, port, source) = input;
 
         // What Emit rejects because of the definition itself is not emitted.
         if (definition.HasErrors || !IsValidName(name) || !TryParsePort(port, out _))
         {
-            return new(definition, name, port, null);
+            return new(definition, name, port, source, null);
         }
 
         var space = rootNamespace.Length == 0 ? name : rootNamespace + "." + name;
@@ -317,6 +319,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
             definition,
             name,
             port,
+            source,
             (space, dtos, ResponseEmitter.Emit(definition, space, name, dtos, rules.Members))
         );
     }
@@ -330,7 +333,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
         // Of several definitions with one name only the first is mocked, the others are reported.
         if (
             item.Code is { } code
-            && all.First(x => x.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase)).Path == item.Definition.Name
+            && all.First(x => x.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase)).Path == item.Source
         )
         {
             output.AddSource(item.Name + ".Models.g.cs", SourceText.From(Header + code.Dtos.Source, Encoding.UTF8));
@@ -391,7 +394,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
         var spaces = new List<(string Space, string Name)>();
         var routes = new List<(int Definition, int Port, ApiRoute Route)>();
 
-        foreach (var (definition, name, portText, generated) in definitions)
+        foreach (var (definition, name, portText, _, generated) in definitions)
         {
             Forward(definition, definition.Diagnostics);
 
