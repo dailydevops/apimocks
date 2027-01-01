@@ -1,0 +1,14 @@
+{
+  "solution": {
+    "path": "ApiMocks.slnx",
+    "projects": [
+      "src/NetEvolve.ApiMocks/NetEvolve.ApiMocks.csproj",
+      "src/NetEvolve.ApiMocks.Runtime/NetEvolve.ApiMocks.Runtime.csproj",
+      "src/NetEvolve.ApiMocks.Templates/NetEvolve.ApiMocks.Templates.csproj",
+      "src/NetEvolve.ApiMocks.Testing/NetEvolve.ApiMocks.Testing.csproj",
+      "tests/NetEvolve.ApiMocks.Runtime.Tests.Unit/NetEvolve.ApiMocks.Runtime.Tests.Unit.csproj",
+      "tests/NetEvolve.ApiMocks.Testing.Tests.Unit/NetEvolve.ApiMocks.Testing.Tests.Unit.csproj",
+      "tests/NetEvolve.ApiMocks.Tests.Unit/NetEvolve.ApiMocks.Tests.Unit.csproj"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+<Project>
+  <!-- In the repository the samples use the sources instead of the unpublished packages (issue #28). The scripts in eng
+       copy a sample out of the repository, without this file, and build it against the packed packages. -->
+  <PropertyGroup>
+    <_ApiMocksSource>$(MSBuildThisFileDirectory)../src/NetEvolve.ApiMocks</_ApiMocksSource>
+    <_ApiMocksAnalyzerFolder>$(_ApiMocksSource)/bin/$(Configuration)/netstandard2.0</_ApiMocksAnalyzerFolder>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="NetEvolve.ApiMocks" />
+    <ProjectReference Include="$(_ApiMocksSource).Runtime/NetEvolve.ApiMocks.Runtime.csproj" />
+    <ProjectReference
+      Include="$(_ApiMocksSource)/NetEvolve.ApiMocks.csproj"
+      ReferenceOutputAssembly="false"
+      SkipGetTargetFrameworkProperties="true"
+      UndefineProperties="TargetFramework;RuntimeIdentifier;SelfContained;PublishAot"
+    />
+  </ItemGroup>
+  <!-- The generator and the assemblies it needs, as the package has them in analyzers/. -->
+  <Target Name="_SampleGenerator" AfterTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <Analyzer Include="$(_ApiMocksAnalyzerFolder)/*.dll" />
+    </ItemGroup>
+  </Target>
+  <Import Project="$(_ApiMocksSource)/MSBuild/NetEvolve.ApiMocks.targets" />
+</Project>
