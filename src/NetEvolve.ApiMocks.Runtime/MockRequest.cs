@@ -366,7 +366,7 @@ public static class MockRequest
             ),
             MockValueKind.DateTime => (
                 DateTimeOffset.TryParseExact(
-                    value,
+                    WithoutExcessDigits(value),
                     "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
                     culture,
                     DateTimeStyles.None,
@@ -385,6 +385,21 @@ public static class MockRequest
         return parameter.Allowed is { } allowed && !allowed.Contains(value, StringComparer.Ordinal)
             ? "one of " + string.Join(", ", allowed)
             : null;
+    }
+
+    /// <summary>Drops fraction digits beyond the seventh, which <see cref="DateTimeOffset"/> cannot hold.</summary>
+    private static string WithoutExcessDigits(string value)
+    {
+        var dot = value.IndexOf('.', StringComparison.Ordinal);
+        var end = dot + 8;
+        var after = end;
+
+        while (dot >= 0 && after < value.Length && char.IsAsciiDigit(value[after]))
+        {
+            after++;
+        }
+
+        return dot >= 0 && after > end ? value.Remove(end, after - end) : value;
     }
 
     private static Task RejectAsync(HttpContext context, int status, string error, string reason)

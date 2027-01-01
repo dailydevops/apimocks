@@ -286,6 +286,7 @@ public class RequestValidationTests
     [Arguments("?limit=-5")]
     [Arguments("?limit=1&ratio=1.5e3&all=true&day=2030-01-02&at=2030-01-02T03:04:05%2B01:00&state=done&size=2")]
     [Arguments("?limit=1&at=2030-01-02T03:04:05.5Z&tag=1&tag=2&csv=1,2")]
+    [Arguments("?limit=1&at=2030-01-02T03:04:05.123456789Z")]
     public async Task Valid_parameters_get_the_response(string query, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -304,6 +305,7 @@ public class RequestValidationTests
     [Arguments("/items/1", "?limit=1&all=1", "query parameter 'all': expected a boolean")]
     [Arguments("/items/1", "?limit=1&day=02.01.2030", "query parameter 'day': expected a date")]
     [Arguments("/items/1", "?limit=1&at=2030-01-02", "query parameter 'at': expected a date-time")]
+    [Arguments("/items/1", "?limit=1&at=2030-01-02T03:04:05.1234567x9Z", "query parameter 'at': expected a date-time")]
     [Arguments("/items/1", "?limit=1&state=closed", "query parameter 'state': expected one of open, done")]
     [Arguments("/items/1", "?limit=1&size=3", "query parameter 'size': expected one of 1, 2")]
     [Arguments("/items/1", "?limit=1&tag=1&tag=b", "query parameter 'tag': expected an integer")]
