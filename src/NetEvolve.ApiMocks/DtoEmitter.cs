@@ -32,6 +32,7 @@ internal sealed class DtoEmitter
     private readonly Dictionary<string, int> _helpers = new(StringComparer.Ordinal);
     private readonly Queue<(string Type, ApiSchema Schema, string Pointer)> _classes = new();
     private readonly HashSet<string> _variants = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _classNames = new(StringComparer.Ordinal);
     private readonly List<(string Class, string Interface)> _implementations = [];
     private readonly List<ApiDiagnostic> _diagnostics = [];
     private readonly StringBuilder _dtos = new();
@@ -43,7 +44,7 @@ internal sealed class DtoEmitter
         _space = space;
     }
 
-    public static DtoResult Emit(ApiDefinition definition, string space, string name)
+    public static DtoResult Emit(ApiDefinition definition, string space, string name, bool bodyTypes)
     {
         var emitter = new DtoEmitter(definition, space);
 
@@ -54,10 +55,10 @@ internal sealed class DtoEmitter
         _ = emitter._types.Add(name + "BehaviorBuilder");
         _ = emitter._types.Add(name + "Mock");
 
-        return emitter.Run(name + "ScenarioBuilder");
+        return emitter.Run(bodyTypes ? name : null, name + "ScenarioBuilder");
     }
 
-    private DtoResult Run(string builder)
+    private DtoResult Run(string? bodyTypes, string builder)
     {
         // Component names first, so that no generated name of an inline schema can take one.
         foreach (var schema in _definition.Schemas)
@@ -85,9 +86,11 @@ internal sealed class DtoEmitter
             builder,
             // The members of the behavior builder, which uses the same names for the operations.
             "Behavior",
+            "Body",
             "Delete",
             "Get",
             "Head",
+            "Members",
             "Method",
             "Options",
             "Parameters",
@@ -169,6 +172,11 @@ internal sealed class DtoEmitter
             Class(type, schema, pointer);
         }
 
+        if (bodyTypes is not null)
+        {
+            Bodies(bodyTypes, roots, operations);
+        }
+
         // A union may be found after its variants, so the interfaces are added in a second part of the class.
         foreach (var variant in _implementations.Distinct().GroupBy(x => x.Class, x => x.Interface))
         {
@@ -189,6 +197,33 @@ internal sealed class DtoEmitter
             + "    }\n}\n";
 
         return new(source, roots, operations, _diagnostics);
+    }
+
+    /// <summary>Marks the classes which are request bodies, for the body rules of behaviors.</summary>
+    private void Bodies(string definition, Dictionary<(int, string), DtoRoot> roots, List<string> operations)
+    {
+        // Only classes: a list, a value or the interface of a union cannot implement the static members.
+        foreach (
+            var body in roots
+                .Where(x => x.Key.Item2 == "Request" && _classNames.Contains(x.Value.Type.TrimEnd('?')))
+                .GroupBy(x => x.Value.Type.TrimEnd('?'), x => (Index: x.Key.Item1, Root: x.Value.Name))
+        )
+        {
+            var type = body.Key.Substring(body.Key.LastIndexOf('.') + 1);
+            var names = string.Concat(
+                body.OrderBy(x => x.Index).Select(x => $" {Literal(definition + "." + operations[x.Index])},")
+            );
+            var contract = $"global::NetEvolve.ApiMocks.Runtime.IMockBody<{body.Key}>";
+
+            // Static members, only used as type arguments: nothing is left of them without a body rule.
+            _ = _dtos.Append(
+                $"    public sealed partial class {type} : {contract}\n    {{\n"
+                    + $"        static global::System.Collections.Generic.IReadOnlyList<string> {contract}.Operations =>\n"
+                    + $"            new string[] {{{names} }};\n\n"
+                    + $"        static {body.Key} {contract}.Read(global::System.ReadOnlyMemory<byte> body) =>\n"
+                    + $"            global::{_space}.Json.Read{body.First().Root}(body);\n    }}\n\n"
+            );
+        }
     }
 
     /// <summary>All unions, so that a variant is a class even before its union is emitted.</summary>
@@ -233,7 +268,7 @@ internal sealed class DtoEmitter
         }
     }
 
-    private static bool IsJson(string contentType)
+    internal static bool IsJson(string contentType)
     {
         var type = contentType.Split(';')[0].Trim();
 
@@ -809,6 +844,7 @@ internal sealed class DtoEmitter
     {
         var full = "global::" + _space + "." + type;
         var index = _helpers[full];
+        _ = _classNames.Add(full);
         var members = new HashSet<string>(StringComparer.Ordinal)
         {
             type,

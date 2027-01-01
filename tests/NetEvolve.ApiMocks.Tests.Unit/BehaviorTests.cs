@@ -702,6 +702,222 @@ public class BehaviorTests
             .IsEmpty();
     }
 
+    private const string Bodies = """
+        '/orders': {
+          'post': {
+            'operationId': 'CreateOrder',
+            'requestBody': { 'content': { 'application/json': { 'schema': { '$ref': '#/components/schemas/Order' } } } },
+            'responses': { '200': { 'description': 'ok' } }
+          },
+          'put': {
+            'operationId': 'UpdateOrder',
+            'requestBody': { 'content': { 'application/json': { 'schema': { '$ref': '#/components/schemas/Order' } } } },
+            'responses': { '200': { 'description': 'ok' } }
+          }
+        }
+        """;
+
+    private const string Order = """
+        'Order': { 'type': 'object', 'properties': {
+          'quantity': { 'type': 'integer' },
+          'parent': { '$ref': '#/components/schemas/Order' },
+          'items': { 'type': 'array', 'items': { 'type': 'object', 'properties': { 'quantity': { 'type': 'integer' } } } }
+        } }
+        """;
+
+    private static async Task<(int Status, string Body)> BodyAsync(
+        MockHost host,
+        HttpMethod method,
+        string body,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var client = host.CreateClient();
+        using var request = new HttpRequestMessage(method, new Uri("/orders", UriKind.Relative));
+        request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
+
+        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(cancellationToken));
+    }
+
+    private static Assembly LoadBodies(string rule) =>
+        Load(
+            $"public sealed class B : IshopBehavior {{ public void Configure(shopBehaviorBuilder mock) => {rule}; }}",
+            new Spec("shop.json", Specs.Document(Bodies, Order))
+        );
+
+    [Test]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "quantity").RejectWhen(q => q < 1, "too small")""",
+        """{"quantity":0}""",
+        "body member \\u0027quantity\\u0027",
+        true
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "quantity").RejectWhen(q => q < 1, "too small")""",
+        """{"items":[{"quantity":1},{"quantity":0}]}""",
+        "body member \\u0027items[].quantity\\u0027",
+        true
+    )]
+    [Arguments(
+        """mock.Post.Members<long>(m => m.Name == "quantity").RejectWhen(q => q < 1, "too small")""",
+        """{"quantity":0}""",
+        "too small",
+        false
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Operation == "CreateOrder").RejectWhen(q => q < 1, "too small")""",
+        """{"quantity":0}""",
+        "too small",
+        false
+    )]
+    [Arguments(
+        """mock.Body<Order>().RejectWhen(o => o.Quantity < 1, "quantity too small")""",
+        """{"quantity":0}""",
+        "request body: quantity too small",
+        true
+    )]
+    [Arguments(
+        """mock.Post.Body<Order>().RejectWhen(o => o.Quantity < 1, "quantity too small")""",
+        """{"quantity":0}""",
+        "quantity too small",
+        false
+    )]
+    public async Task BodyRule_RejectsTheBody(
+        string rule,
+        string body,
+        string expected,
+        bool alsoPut,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var host = await StartAsync(LoadBodies(rule), cancellationToken: cancellationToken);
+
+        var (post, reason) = await BodyAsync(host, HttpMethod.Post, body, cancellationToken);
+        var (put, _) = await BodyAsync(host, HttpMethod.Put, body, cancellationToken);
+        var (valid, _) = await BodyAsync(host, HttpMethod.Post, """{"quantity":5}""", cancellationToken);
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(post).IsEqualTo(400);
+        _ = await Assert.That(reason).Contains(expected);
+        _ = await Assert.That(put).IsEqualTo(alsoPut ? 400 : 200);
+        _ = await Assert.That(valid).IsEqualTo(200);
+    }
+
+    [Test]
+    [Arguments("""mock.Members<long>(m => m.Name == "none").RejectWhen(q => true, "no")""", "matches no body member")]
+    [Arguments("""mock.Delete.Body<Order>().RejectWhen(o => true, "no")""", "matches no request body Order")]
+    public async Task BodyRule_MatchingNothing_FailsAtStartup(string rule, string message)
+    {
+        var assembly = LoadBodies(rule);
+
+        var exception = await Assert.That(async () => await StartAsync(assembly)).Throws<InvalidOperationException>();
+
+        _ = await Assert.That(exception!.Message).Contains(message);
+    }
+
+    private const string Mixed = """
+        '/orders': {
+          'post': {
+            'requestBody': { 'content': { 'application/json': { 'schema': { '$ref': '#/components/schemas/Mixed' } } } },
+            'responses': { '200': { 'description': 'ok' } }
+          }
+        }
+        """;
+
+    private const string MixedSchemas = """
+        'Mixed': { 'type': 'object', 'properties': {
+          'flag': { 'type': 'boolean' },
+          'code': { 'type': 'string', 'nullable': true },
+          'count': { 'type': 'integer' },
+          'ratio': { 'type': 'number' },
+          'anything': {},
+          'tags': { 'type': 'array', 'items': { 'type': 'string' } },
+          'pet': { 'oneOf': [ { '$ref': '#/components/schemas/Cat' } ], 'discriminator': { 'propertyName': 'kind' } }
+        } },
+        'Cat': { 'type': 'object', 'required': [ 'kind' ], 'properties': { 'kind': { 'type': 'string' }, 'lives': { 'type': 'integer' } } }
+        """;
+
+    [Test]
+    [Arguments("""mock.Members<bool>(m => m.Name == "flag").RejectWhen(x => x, "no")""", """{"flag":true}""", 400)]
+    [Arguments(
+        """mock.Members<string>(m => m.Name == "code").RejectWhen(x => x == "a", "no")""",
+        """{"code":"a"}""",
+        400
+    )]
+    [Arguments("""mock.Members<string>(m => m.Name == "code").RejectWhen(x => true, "no")""", """{"code":null}""", 200)]
+    [Arguments(
+        """mock.Members<string>(m => m.Name == "tags").RejectWhen(x => x == "b", "no")""",
+        """{"tags":["a","b"]}""",
+        400
+    )]
+    [Arguments("""mock.Members<string>(m => m.Name == "tags").RejectWhen(x => true, "no")""", """{}""", 200)]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "count").RejectWhen(x => x == 100, "no")""",
+        """{"count":1e2}""",
+        400
+    )]
+    [Arguments(
+        """mock.Members<double>(m => m.Name == "ratio").RejectWhen(x => x < 1, "no")""",
+        """{"ratio":0.5}""",
+        400
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "lives").RejectWhen(x => x < 1, "no")""",
+        """{"pet":{"kind":"Cat","lives":0}}""",
+        400
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "count").RejectWhen(x => true, 422, "text/plain", "own")""",
+        """{"count":1}""",
+        422
+    )]
+    [Arguments("""mock.Body<Mixed>().RejectWhen(x => true, 409, "text/plain", "own")""", """{"count":1}""", 409)]
+    [Arguments("""mock.Body<Mixed>(o => o.Operation.Length > 0).RejectWhen(x => x.Flag == true, "no")""", "", 200)]
+    public async Task BodyRule_ReadsEveryKindOfValue(
+        string rule,
+        string body,
+        int expected,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var assembly = Load(
+            $"public sealed class B : IshopBehavior {{ public void Configure(shopBehaviorBuilder mock) => {rule}; }}",
+            new Spec("shop.json", Specs.Document(Mixed, MixedSchemas))
+        );
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
+
+        var (status, _) = await BodyAsync(host, HttpMethod.Post, body, cancellationToken);
+
+        _ = await Assert.That(status).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Generate_WithoutBodyRules_DescribesNoBodies(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var spec = new Spec("shop.json", Specs.Document(Bodies, Order));
+        var (without, _) = Generate(PositiveIds.Replace("name", "n", StringComparison.Ordinal), shop: spec);
+        var (with, _) = Generate(
+            "public sealed class B : IMockBehavior { public void Configure(MockBehaviorBuilder m) "
+                + "{ _ = m.Members<long>(x => true); _ = m.Body<Order>(); } }",
+            shop: spec
+        );
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(Sources(without)).DoesNotContain("BodyMembers").And.DoesNotContain("IMockBody");
+        _ = await Assert.That(Sources(with)).Contains("BodyMembers").And.Contains("IMockBody");
+
+        string Sources(Compilation compilation) => string.Join("\n", compilation.SyntaxTrees);
+    }
+
     [Test]
     public async Task EntryPoint_PassesBehaviors(CancellationToken cancellationToken = default)
     {

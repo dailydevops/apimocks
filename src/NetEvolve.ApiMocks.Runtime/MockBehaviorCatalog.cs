@@ -41,7 +41,7 @@ internal sealed class MockBehaviorCatalog
                 if (!Bind(rule, definitions, described, checks))
                 {
                     throw new InvalidOperationException(
-                        $"Behavior '{name}': rule {index + 1} matches no parameter of any operation it applies to."
+                        $"Behavior '{name}': rule {index + 1} matches no {rule.Target} of any operation it applies to."
                     );
                 }
             }
@@ -68,7 +68,7 @@ internal sealed class MockBehaviorCatalog
     }
 
     private static bool Bind(
-        IMockParameterRule rule,
+        IMockBehaviorRule rule,
         IReadOnlyList<string>? definitions,
         MockOperation[] operations,
         Dictionary<string, List<Func<HttpContext, MockReply?>>> checks
@@ -87,21 +87,8 @@ internal sealed class MockBehaviorCatalog
                 continue;
             }
 
-            foreach (var parameter in operation.Parameters)
+            foreach (var check in rule.Bind(key, operation))
             {
-                var concerned = new MockBehaviorParameter(
-                    key[(dot + 1)..],
-                    operation.Method,
-                    operation.Path,
-                    parameter.Name,
-                    parameter.Location
-                );
-
-                if (rule.Bind(concerned, parameter) is not { } check)
-                {
-                    continue;
-                }
-
                 if (!checks.TryGetValue(key, out var list))
                 {
                     checks.Add(key, list = []);

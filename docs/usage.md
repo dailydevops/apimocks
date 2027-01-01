@@ -254,7 +254,7 @@ public sealed class PositiveIds : IMockBehavior
   behavior always applies, no scenario can switch it off. The first rejection wins: behaviors in the order of their class
   names, rules in the order written.
 - **Parameters:** path, query and header parameters, of lists every item. Cookies, the headers `Accept`,
-  `Content-Type` and `Authorization`, and members of the body are not covered. Query parameters with another `style` or
+  `Content-Type` and `Authorization` are not covered, for members of the body see below. Query parameters with another `style` or
   `explode` than the default are not checked by the mock and behaviors do not see them either.
 - **Filter:** called once per parameter at startup, not per request. It sees `Name` (as in the definition),
   `Location` and `Operation` (the name of the member of the scenario builder).
@@ -280,6 +280,35 @@ mock.Parameters<long>(p => p.Name == "id")
 ```
 
 A rule which matches no parameter, a rule without `RejectWhen` and a behavior without rule stop the start.
+
+### Request bodies
+
+`Members<T>` concerns values in every JSON request body, found by the name of their property, also in nested objects
+and lists:
+
+```csharp
+mock.Members<long>(m => m.Name == "quantity").RejectWhen(q => q < 1, "must be 1 or greater");
+```
+
+The answer is `{"error":"body member 'items[].quantity': must be 1 or greater"}`, it names the member and never its
+value. The filter is called once at startup and sees `Operation`, `Method`, `Path`, `Name` and `Member`. Of each
+operation up to 200 values down to 7 levels are known, values of schemas without a type are not.
+
+`Body<T>` concerns every operation whose request body has the schema `T`, with the generated type and therefore checked
+by the compiler:
+
+```csharp
+mock.Body<Order>().RejectWhen(order => order.Quantity < 1, "quantity must be 1 or greater");
+```
+
+`T` is the generated class of the body. Lists, single values and unions with a discriminator have no such class, use
+`Members<T>` for them. `mock.Post.Body<Order>()` and `mock.Body<Order>(o => o.Operation == "CreateOrder")` limit the
+rule. The reason is all the answer says after `request body:`, so name the member in it.
+
+A body is only checked if it was sent as JSON. It is parsed once per request, not per rule.
+
+The mock only describes request bodies if its code writes `Members<…>` or `Body<…>`. A rule from a referenced library
+is not seen, so it matches nothing and stops the start.
 
 ### Definitions and operations
 

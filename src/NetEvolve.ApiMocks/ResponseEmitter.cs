@@ -64,8 +64,19 @@ internal sealed partial class ResponseEmitter
     /// <param name="space">Namespace of the definition.</param>
     /// <param name="name">Name of the definition.</param>
     /// <param name="dtos">Names of the operations and the readers and writers of the bodies.</param>
-    public static ResponseResult Emit(ApiDefinition definition, string space, string name, DtoResult dtos) =>
-        new ResponseEmitter(definition, space, dtos.Roots).Run(definition, name, dtos.Operations);
+    /// <param name="describeBodies">Whether the values of request bodies are described for member rules.</param>
+    public static ResponseResult Emit(
+        ApiDefinition definition,
+        string space,
+        string name,
+        DtoResult dtos,
+        bool describeBodies
+    ) =>
+        new ResponseEmitter(definition, space, dtos.Roots) { _describeBodies = describeBodies }.Run(
+            definition,
+            name,
+            dtos.Operations
+        );
 
     private ResponseResult Run(ApiDefinition definition, string name, IReadOnlyList<string> names)
     {
@@ -146,7 +157,9 @@ internal sealed partial class ResponseEmitter
                     + $"Operation{number})\n            {{\n"
                     + $"                Name = {Literal(Key(name, names[index]))},\n"
                     + $"                Parameters = new {Runtime}MockParameter[] "
-                    + $"{{{Parameters(operation, all: true)} }},\n            }},\n"
+                    + $"{{{Parameters(operation, all: true)} }},\n"
+                    + (_describeBodies ? BodyMembers(operation) : string.Empty)
+                    + "            },\n"
             );
             builders.Add((index, names[index]));
             var (bodyRequired, readJson) = RequestBody(operation, index);

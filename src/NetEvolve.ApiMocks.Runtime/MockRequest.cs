@@ -148,6 +148,26 @@ public static class MockRequest
         return body.Length > 0 && IsJson(context.Request.ContentType) ? body : default(ReadOnlyMemory<byte>?);
     }
 
+    /// <summary>The JSON body which was checked, parsed once per request, <see langword="null"/> without one.</summary>
+    internal static JsonDocument? Document(HttpContext context)
+    {
+        if (context.Features.Get<JsonDocument>() is { } existing)
+        {
+            return existing;
+        }
+
+        if (JsonBody(context) is not { } body)
+        {
+            return null;
+        }
+
+        var document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 128 });
+        context.Response.RegisterForDispose(document);
+        context.Features.Set(document);
+
+        return document;
+    }
+
     private static StringValues Raw(HttpContext context, MockParameterLocation location, string name) =>
         location switch
         {

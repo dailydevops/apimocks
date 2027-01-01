@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
@@ -243,9 +244,20 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
             .Select(static (behavior, _) => behavior!);
 
         // Emitted per definition: a change of a scenario or behavior does not emit the definitions again.
+        // Descriptions of request bodies cost compile time and size: only with code which has such rules. Their type
+        // argument cannot be inferred, so the name is always written with one.
+        var bodyRules = context
+            .SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is GenericNameSyntax { Identifier.ValueText: "Members" or "Body" },
+                static (match, _) => ((GenericNameSyntax)match.Node).Identifier.ValueText
+            )
+            .Collect()
+            .Select(static (names, _) => new BodyRules(names.Contains("Members"), names.Contains("Body")));
+
         var emitted = definitions
             .Combine(project.Select(static (project, _) => Sanitize(project.RootNamespace)))
-            .Select(static (pair, token) => Generate(pair.Left, pair.Right, token))
+            .Combine(bodyRules)
+            .Select(static (pair, token) => Generate(pair.Left.Left, pair.Left.Right, pair.Right, token))
             .WithTrackingName("Emitted");
 
         // The sources of a definition are an output of their own: unchanged ones are not parsed again.
@@ -282,6 +294,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
     private static Emitted Generate(
         (ApiDefinition Definition, string Name, string Port) input,
         string rootNamespace,
+        BodyRules rules,
         CancellationToken token
     )
     {
@@ -297,10 +310,15 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
 
         var space = rootNamespace.Length == 0 ? name : rootNamespace + "." + name;
         token.ThrowIfCancellationRequested();
-        var dtos = DtoEmitter.Emit(definition, space, name);
+        var dtos = DtoEmitter.Emit(definition, space, name, rules.Schemas);
         token.ThrowIfCancellationRequested();
 
-        return new(definition, name, port, (space, dtos, ResponseEmitter.Emit(definition, space, name, dtos)));
+        return new(
+            definition,
+            name,
+            port,
+            (space, dtos, ResponseEmitter.Emit(definition, space, name, dtos, rules.Members))
+        );
     }
 
     private static void AddSources(
