@@ -4,12 +4,19 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-/// <summary>The rules of one behavior.</summary>
-public sealed class MockBehaviorBuilder
+/// <summary>The rules of one behavior. The generated <c>{Name}BehaviorBuilder</c> of a definition adds its operations.</summary>
+public class MockBehaviorBuilder
 {
-    private readonly string _behavior;
+    /// <summary>Creates the builder. Called by the generated code.</summary>
+    /// <param name="behavior">Name of the behavior, for error messages.</param>
+    public MockBehaviorBuilder(string behavior)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(behavior);
 
-    internal MockBehaviorBuilder(string behavior) => _behavior = behavior;
+        Behavior = behavior;
+    }
+
+    internal string Behavior { get; }
 
     internal List<IMockParameterRule> Rules { get; } = [];
 
@@ -54,7 +61,7 @@ public sealed class MockBehaviorBuilder
             || !name.All(c => char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c, StringComparison.Ordinal))
         )
         {
-            throw new InvalidOperationException($"Behavior '{_behavior}': '{name}' is no HTTP method.");
+            throw new InvalidOperationException($"Behavior '{Behavior}': '{name}' is no HTTP method.");
         }
 
         return new(this, name.ToUpperInvariant());
@@ -85,7 +92,7 @@ public sealed class MockBehaviorBuilder
             : typeof(T) == typeof(DateTimeOffset) ? [MockValueKind.DateTime]
             : typeof(T) == typeof(string) ? [MockValueKind.Text]
             : throw new InvalidOperationException(
-                $"Behavior '{_behavior}': parameters of type {typeof(T).Name} are not supported."
+                $"Behavior '{Behavior}': parameters of type {typeof(T).Name} are not supported."
             );
 
         var rule = new MockParameterRule<T>(kinds, filter);

@@ -138,7 +138,6 @@ sed 's|/orders|/absolute|' small.yaml > "$work/consumer/absolute.yaml"
 cat > "$work/mock/ReservedIds.cs" <<'CS'
 using NetEvolve.ApiMocks.Runtime;
 
-[MockBehavior]
 public sealed class ReservedIds : IMockBehavior
 {
     public void Configure(MockBehaviorBuilder mock) =>

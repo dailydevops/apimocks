@@ -2,7 +2,7 @@ namespace NetEvolve.ApiMocks.Runtime;
 
 /// <summary>
 /// Rules which apply to all operations, whatever scenario is active. A class which implements only this interface
-/// applies to all definitions; one which implements <c>I{Name}Behavior</c> of definitions applies to those only.
+/// applies to all definitions. Rules for single definitions implement the generated <c>I{Name}Behavior</c>.
 /// </summary>
 public interface IMockBehavior
 {

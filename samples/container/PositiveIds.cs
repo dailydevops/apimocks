@@ -4,7 +4,6 @@ using System;
 using NetEvolve.ApiMocks.Runtime;
 
 /// <summary>Numeric IDs below 1 are invalid in every operation, whatever scenario is active.</summary>
-[MockBehavior]
 public sealed class PositiveIds : IMockBehavior
 {
     public void Configure(MockBehaviorBuilder mock) =>

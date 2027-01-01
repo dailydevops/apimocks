@@ -233,11 +233,14 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
             static (match, _) => ScenarioClass.Read(match)
         );
 
-        var behaviors = context.SyntaxProvider.ForAttributeWithMetadataName(
-            BehaviorClass.Attribute,
-            static (_, _) => true,
-            static (match, _) => BehaviorClass.Read(match)
-        );
+        // No attribute marks a behavior, the interface is enough.
+        var behaviors = context
+            .SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => BehaviorClass.IsCandidate(node),
+                static (match, token) => BehaviorClass.Read(match, token)
+            )
+            .Where(static behavior => behavior is not null)
+            .Select(static (behavior, _) => behavior!);
 
         // Emitted per definition: a change of a scenario or behavior does not emit the definitions again.
         var emitted = definitions
@@ -460,7 +463,8 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
 
         var applied = new List<BehaviorClass>();
 
-        foreach (var behavior in behaviors.OrderBy(static behavior => behavior.Type, StringComparer.Ordinal))
+        // Each part of a partial class with a base list is found.
+        foreach (var behavior in behaviors.Distinct().OrderBy(static behavior => behavior.Type, StringComparer.Ordinal))
         {
             if (behavior.Problem is { } problem)
             {
