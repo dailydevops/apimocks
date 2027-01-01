@@ -30,7 +30,12 @@ cat > nuget.config <<XML
 <configuration><packageSources><clear />
   <add key="local" value="$work/feed" />
   <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-</packageSources></configuration>
+</packageSources>
+<packageSourceMapping>
+  <!-- The packages are not published: they must never come from nuget.org. -->
+  <packageSource key="local"><package pattern="NetEvolve.ApiMocks*" /></packageSource>
+  <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+</packageSourceMapping></configuration>
 XML
 
 dotnet publish -c Release -t:PublishContainer -p:ContainerImageTag=smoke -p:TrimmerSingleWarn=false > publish.log 2>&1 ||
