@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/public-specs.yml'
       - 'eng/public-specs.sh'
+      - 'eng/public-specs-call.cs'
   workflow_dispatch:
 
 permissions:
