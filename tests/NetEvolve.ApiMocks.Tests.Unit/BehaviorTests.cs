@@ -702,6 +702,124 @@ public class BehaviorTests
             .IsEmpty();
     }
 
+    private const string Bodies = """
+        '/orders': {
+          'post': {
+            'operationId': 'CreateOrder',
+            'requestBody': { 'content': { 'application/json': { 'schema': { '$ref': '#/components/schemas/Order' } } } },
+            'responses': { '200': { 'description': 'ok' } }
+          },
+          'put': {
+            'operationId': 'UpdateOrder',
+            'requestBody': { 'content': { 'application/json': { 'schema': { '$ref': '#/components/schemas/Order' } } } },
+            'responses': { '200': { 'description': 'ok' } }
+          }
+        }
+        """;
+
+    private const string Order = """
+        'Order': { 'type': 'object', 'properties': {
+          'quantity': { 'type': 'integer' },
+          'parent': { '$ref': '#/components/schemas/Order' },
+          'items': { 'type': 'array', 'items': { 'type': 'object', 'properties': { 'quantity': { 'type': 'integer' } } } }
+        } }
+        """;
+
+    private static async Task<(int Status, string Body)> BodyAsync(
+        MockHost host,
+        HttpMethod method,
+        string body,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var client = host.CreateClient();
+        using var request = new HttpRequestMessage(method, new Uri("/orders", UriKind.Relative));
+        request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request, cancellationToken: cancellationToken);
+
+        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(cancellationToken));
+    }
+
+    private static Assembly LoadBodies(string rule) =>
+        Load(
+            $"public sealed class B : IshopBehavior {{ public void Configure(shopBehaviorBuilder mock) => {rule}; }}",
+            new Spec("shop.json", Specs.Document(Bodies, Order))
+        );
+
+    [Test]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "quantity").RejectWhen(q => q < 1, "too small")""",
+        """{"quantity":0}""",
+        "body member \\u0027quantity\\u0027",
+        true
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "quantity").RejectWhen(q => q < 1, "too small")""",
+        """{"items":[{"quantity":1},{"quantity":0}]}""",
+        "body member \\u0027items[].quantity\\u0027",
+        true
+    )]
+    [Arguments(
+        """mock.Post.Members<long>(m => m.Name == "quantity").RejectWhen(q => q < 1, "too small")""",
+        """{"quantity":0}""",
+        "too small",
+        false
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Operation == "CreateOrder").RejectWhen(q => q < 1, "too small")""",
+        """{"quantity":0}""",
+        "too small",
+        false
+    )]
+    [Arguments(
+        """mock.Body<Order>().RejectWhen(o => o.Quantity < 1, "quantity too small")""",
+        """{"quantity":0}""",
+        "request body: quantity too small",
+        true
+    )]
+    [Arguments(
+        """mock.Post.Body<Order>().RejectWhen(o => o.Quantity < 1, "quantity too small")""",
+        """{"quantity":0}""",
+        "quantity too small",
+        false
+    )]
+    public async Task BodyRule_RejectsTheBody(
+        string rule,
+        string body,
+        string expected,
+        bool alsoPut,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await using var host = await StartAsync(LoadBodies(rule), cancellationToken: cancellationToken);
+
+        var (post, reason) = await BodyAsync(host, HttpMethod.Post, body, cancellationToken);
+        var (put, _) = await BodyAsync(host, HttpMethod.Put, body, cancellationToken);
+        var (valid, _) = await BodyAsync(host, HttpMethod.Post, """{"quantity":5}""", cancellationToken);
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(post).IsEqualTo(400);
+        _ = await Assert.That(reason).Contains(expected);
+        _ = await Assert.That(put).IsEqualTo(alsoPut ? 400 : 200);
+        _ = await Assert.That(valid).IsEqualTo(200);
+    }
+
+    [Test]
+    [Arguments("""mock.Members<long>(m => m.Name == "none").RejectWhen(q => true, "no")""", "matches no body member")]
+    [Arguments("""mock.Delete.Body<Order>().RejectWhen(o => true, "no")""", "matches no request body Order")]
+    public async Task BodyRule_MatchingNothing_FailsAtStartup(string rule, string message)
+    {
+        var assembly = LoadBodies(rule);
+
+        var exception = await Assert.That(async () => await StartAsync(assembly)).Throws<InvalidOperationException>();
+
+        _ = await Assert.That(exception!.Message).Contains(message);
+    }
+
     [Test]
     public async Task EntryPoint_PassesBehaviors(CancellationToken cancellationToken = default)
     {

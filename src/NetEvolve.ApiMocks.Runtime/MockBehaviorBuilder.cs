@@ -18,7 +18,7 @@ public class MockBehaviorBuilder
 
     internal string Behavior { get; }
 
-    internal List<IMockParameterRule> Rules { get; } = [];
+    internal List<IMockBehaviorRule> Rules { get; } = [];
 
     /// <summary>Rules for operations with GET only.</summary>
     public MockMethodRules Get => new(this, "GET");
@@ -81,23 +81,52 @@ public class MockBehaviorBuilder
     {
         ArgumentNullException.ThrowIfNull(filter);
 
-        MockValueKind[] kinds =
-            typeof(T) == typeof(long) ? [MockValueKind.WholeNumber, MockValueKind.SmallWholeNumber]
-            : typeof(T) == typeof(int) ? [MockValueKind.SmallWholeNumber]
-            : typeof(T) == typeof(double)
-                ? [MockValueKind.Number, MockValueKind.WholeNumber, MockValueKind.SmallWholeNumber]
-            : typeof(T) == typeof(bool) ? [MockValueKind.Boolean]
-            : typeof(T) == typeof(Guid) ? [MockValueKind.Uuid]
-            : typeof(T) == typeof(DateOnly) ? [MockValueKind.Date]
-            : typeof(T) == typeof(DateTimeOffset) ? [MockValueKind.DateTime]
-            : typeof(T) == typeof(string) ? [MockValueKind.Text]
-            : throw new InvalidOperationException(
-                $"Behavior '{Behavior}': parameters of type {typeof(T).Name} are not supported."
-            );
-
-        var rule = new MockParameterRule<T>(kinds, filter);
+        var rule = new MockParameterRule<T>(Kinds<T>("parameters"), filter);
         Rules.Add(rule);
 
         return rule;
     }
+
+    /// <summary>A rule for values in all JSON request bodies, also in nested objects and lists.</summary>
+    /// <typeparam name="T">Type of the values, as in <see cref="Parameters{T}"/>.</typeparam>
+    /// <param name="filter">Which members of this type the rule concerns. Called once at startup.</param>
+    /// <returns>The rule, without effect until <c>RejectWhen</c> is called.</returns>
+    /// <exception cref="InvalidOperationException"><typeparamref name="T"/> is not supported.</exception>
+    public MockMemberRule<T> Members<T>(Func<MockBehaviorMember, bool> filter)
+        where T : IParsable<T>
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var rule = new MockMemberRule<T>(Kinds<T>("members"), filter);
+        Rules.Add(rule);
+
+        return rule;
+    }
+
+    /// <summary>A rule for the JSON request body of every operation whose body has this schema.</summary>
+    /// <typeparam name="T">Generated type of the schema.</typeparam>
+    /// <param name="filter">Which of these operations the rule concerns, all without. Called once at startup.</param>
+    /// <returns>The rule, without effect until <c>RejectWhen</c> is called.</returns>
+    public MockBodyRule<T> Body<T>(Func<MockBehaviorOperation, bool>? filter = null)
+        where T : class, IMockBody<T>
+    {
+        var rule = new MockBodyRule<T>(filter ?? (static _ => true));
+        Rules.Add(rule);
+
+        return rule;
+    }
+
+    private MockValueKind[] Kinds<T>(string what) =>
+        typeof(T) == typeof(long) ? [MockValueKind.WholeNumber, MockValueKind.SmallWholeNumber]
+        : typeof(T) == typeof(int) ? [MockValueKind.SmallWholeNumber]
+        : typeof(T) == typeof(double)
+            ? [MockValueKind.Number, MockValueKind.WholeNumber, MockValueKind.SmallWholeNumber]
+        : typeof(T) == typeof(bool) ? [MockValueKind.Boolean]
+        : typeof(T) == typeof(Guid) ? [MockValueKind.Uuid]
+        : typeof(T) == typeof(DateOnly) ? [MockValueKind.Date]
+        : typeof(T) == typeof(DateTimeOffset) ? [MockValueKind.DateTime]
+        : typeof(T) == typeof(string) ? [MockValueKind.Text]
+        : throw new InvalidOperationException(
+            $"Behavior '{Behavior}': {what} of type {typeof(T).Name} are not supported."
+        );
 }

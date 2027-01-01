@@ -22,4 +22,7 @@ public readonly record struct MockOperation(int Port, string Method, string Path
         get => field ?? [];
         init;
     }
+
+    /// <summary>The values a JSON request body can hold, written by the generator for behaviors.</summary>
+    public string? BodyMembers { get; init; }
 }

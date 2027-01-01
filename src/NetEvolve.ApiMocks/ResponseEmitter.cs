@@ -146,7 +146,9 @@ internal sealed partial class ResponseEmitter
                     + $"Operation{number})\n            {{\n"
                     + $"                Name = {Literal(Key(name, names[index]))},\n"
                     + $"                Parameters = new {Runtime}MockParameter[] "
-                    + $"{{{Parameters(operation, all: true)} }},\n            }},\n"
+                    + $"{{{Parameters(operation, all: true)} }},\n"
+                    + BodyMembers(definition, operation)
+                    + "            },\n"
             );
             builders.Add((index, names[index]));
             var (bodyRequired, readJson) = RequestBody(operation, index);

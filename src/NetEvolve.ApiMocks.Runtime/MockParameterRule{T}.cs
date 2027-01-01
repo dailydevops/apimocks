@@ -2,22 +2,23 @@ namespace NetEvolve.ApiMocks.Runtime;
 
 using System;
 using System.Collections.Generic;
-using System.Text;
 using Microsoft.AspNetCore.Http;
 
 /// <summary>What a behavior rejects. The first matching rejection answers the request.</summary>
 /// <typeparam name="T">Type of the values.</typeparam>
-public sealed class MockParameterRule<T> : IMockParameterRule
+public sealed class MockParameterRule<T> : IMockBehaviorRule
     where T : IParsable<T>
 {
     private readonly MockValueKind[] _kinds;
     private readonly Func<MockBehaviorParameter, bool> _filter;
-    private readonly List<(Func<T, bool> Predicate, string? Reason, MockReply? Reply)> _rejections = [];
+    private readonly MockRejections<T> _rejections = new();
 
     internal MockParameterRule(MockValueKind[] kinds, Func<MockBehaviorParameter, bool> filter) =>
         (_kinds, _filter) = (kinds, filter);
 
-    bool IMockParameterRule.HasRejections => _rejections.Count > 0;
+    bool IMockBehaviorRule.HasRejections => _rejections.Any;
+
+    string IMockBehaviorRule.Target => "parameter";
 
     /// <summary>
     /// Answers with 400, the header <c>X-Mock-Error</c> and the parameter with <paramref name="reason"/>.
@@ -27,10 +28,7 @@ public sealed class MockParameterRule<T> : IMockParameterRule
     /// <returns>This rule.</returns>
     public MockParameterRule<T> RejectWhen(Func<T, bool> predicate, string reason)
     {
-        ArgumentNullException.ThrowIfNull(predicate);
-        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
-
-        _rejections.Add((predicate, reason, null));
+        _rejections.Add(predicate, reason);
 
         return this;
     }
@@ -44,49 +42,41 @@ public sealed class MockParameterRule<T> : IMockParameterRule
     /// <exception cref="ArgumentException">The response cannot be sent.</exception>
     public MockParameterRule<T> RejectWhen(Func<T, bool> predicate, int status, string? contentType, string body)
     {
-        ArgumentNullException.ThrowIfNull(predicate);
-        ArgumentNullException.ThrowIfNull(body);
-
-        _rejections.Add((predicate, null, MockReply.Create(status, contentType, Encoding.UTF8.GetBytes(body))));
+        _rejections.Add(predicate, status, contentType, body);
 
         return this;
     }
 
-    Func<HttpContext, MockReply?>? IMockParameterRule.Bind(MockBehaviorParameter concerned, MockParameter parameter)
+    IEnumerable<Func<HttpContext, MockReply?>> IMockBehaviorRule.Bind(string name, MockOperation operation)
     {
-        if (Array.IndexOf(_kinds, parameter.Kind) < 0 || !_filter(concerned))
-        {
-            return null;
-        }
+        var shortName = name[(name.IndexOf('.', StringComparison.Ordinal) + 1)..];
 
-        var location = MockRequest.NameOf(parameter.Location);
-        // The responses are built now: a reason never depends on what a client sent.
-        var rejections = _rejections.ConvertAll(rejection =>
-            (
-                rejection.Predicate,
-                Reply: rejection.Reply
-                    ?? new MockReply(
-                        StatusCodes.Status400BadRequest,
-                        "application/json",
-                        MockRequest.ErrorBody($"{location} parameter '{parameter.Name}': {rejection.Reason}")
-                    )
+        foreach (var parameter in operation.Parameters)
+        {
+            if (
+                Array.IndexOf(_kinds, parameter.Kind) < 0
+                || !_filter(new(shortName, operation.Method, operation.Path, parameter.Name, parameter.Location))
             )
-        );
-
-        return context =>
-        {
-            foreach (var value in MockRequest.Values<T>(context, parameter.Location, parameter.Name, parameter.IsList))
             {
-                foreach (var (predicate, reply) in rejections)
+                continue;
+            }
+
+            var reject = _rejections.Bind($"{MockRequest.NameOf(parameter.Location)} parameter '{parameter.Name}'");
+
+            yield return context =>
+            {
+                foreach (
+                    var value in MockRequest.Values<T>(context, parameter.Location, parameter.Name, parameter.IsList)
+                )
                 {
-                    if (predicate(value))
+                    if (reject(value) is { } reply)
                     {
                         return reply;
                     }
                 }
-            }
 
-            return null;
-        };
+                return null;
+            };
+        }
     }
 }
