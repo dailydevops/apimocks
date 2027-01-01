@@ -26,9 +26,9 @@ internal sealed partial class ResponseEmitter
         "DateTime",
     ];
 
-    private Dictionary<string, ApiSchema>? _schemas;
+    private bool _describeBodies;
 
-    private string BodyMembers(ApiDefinition definition, ApiOperation operation)
+    private string BodyMembers(ApiOperation operation)
     {
         var schema = operation
             .RequestBody?.Content.Where(x => x.Schema is not null && DtoEmitter.IsJson(x.ContentType))
@@ -40,7 +40,6 @@ internal sealed partial class ResponseEmitter
             return string.Empty;
         }
 
-        _schemas ??= definition.Schemas.ToDictionary(x => x.Name, x => x.Schema, StringComparer.Ordinal);
         var members = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         Walk(schema, new List<string>(), new HashSet<string>(StringComparer.Ordinal), members, seen);
@@ -67,7 +66,7 @@ internal sealed partial class ResponseEmitter
         if (schema.Reference is { } reference)
         {
             // Recursive schemas end at the first repetition.
-            if (_schemas!.TryGetValue(reference, out var target) && open.Add(reference))
+            if (_components.TryGetValue(reference, out var target) && open.Add(reference))
             {
                 Walk(target, path, open, members, seen);
                 _ = open.Remove(reference);

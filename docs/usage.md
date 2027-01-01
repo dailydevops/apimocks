@@ -307,6 +307,9 @@ rule. The reason is all the answer says after `request body:`, so name the membe
 
 A body is only checked if it was sent as JSON. It is parsed once per request, not per rule.
 
+The mock only describes request bodies if its code writes `Members<…>` or `Body<…>`. A rule from a referenced library
+is not seen, so it matches nothing and stops the start.
+
 ### Definitions and operations
 
 A class which implements `IMockBehavior` applies to all definitions. One which implements the generated

@@ -44,7 +44,7 @@ internal sealed class DtoEmitter
         _space = space;
     }
 
-    public static DtoResult Emit(ApiDefinition definition, string space, string name)
+    public static DtoResult Emit(ApiDefinition definition, string space, string name, bool bodyTypes)
     {
         var emitter = new DtoEmitter(definition, space);
 
@@ -55,10 +55,10 @@ internal sealed class DtoEmitter
         _ = emitter._types.Add(name + "BehaviorBuilder");
         _ = emitter._types.Add(name + "Mock");
 
-        return emitter.Run(name, name + "ScenarioBuilder");
+        return emitter.Run(bodyTypes ? name : null, name + "ScenarioBuilder");
     }
 
-    private DtoResult Run(string definition, string builder)
+    private DtoResult Run(string? bodyTypes, string builder)
     {
         // Component names first, so that no generated name of an inline schema can take one.
         foreach (var schema in _definition.Schemas)
@@ -172,7 +172,10 @@ internal sealed class DtoEmitter
             Class(type, schema, pointer);
         }
 
-        Bodies(definition, roots, operations);
+        if (bodyTypes is not null)
+        {
+            Bodies(bodyTypes, roots, operations);
+        }
 
         // A union may be found after its variants, so the interfaces are added in a second part of the class.
         foreach (var variant in _implementations.Distinct().GroupBy(x => x.Class, x => x.Interface))

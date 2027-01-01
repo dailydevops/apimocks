@@ -821,6 +821,26 @@ public class BehaviorTests
     }
 
     [Test]
+    public async Task Generate_WithoutBodyRules_DescribesNoBodies(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var spec = new Spec("shop.json", Specs.Document(Bodies, Order));
+        var (without, _) = Generate(PositiveIds.Replace("name", "n", StringComparison.Ordinal), shop: spec);
+        var (with, _) = Generate(
+            "public sealed class B : IMockBehavior { public void Configure(MockBehaviorBuilder m) "
+                + "{ _ = m.Members<long>(x => true); _ = m.Body<Order>(); } }",
+            shop: spec
+        );
+
+        using var assert = Assert.Multiple();
+        _ = await Assert.That(Sources(without)).DoesNotContain("BodyMembers").And.DoesNotContain("IMockBody");
+        _ = await Assert.That(Sources(with)).Contains("BodyMembers").And.Contains("IMockBody");
+
+        string Sources(Compilation compilation) => string.Join("\n", compilation.SyntaxTrees);
+    }
+
+    [Test]
     public async Task EntryPoint_PassesBehaviors(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
