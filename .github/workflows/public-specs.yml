@@ -9,6 +9,7 @@ on:
       - 'eng/public-specs.sh'
       - 'eng/github-sample.sh'
       - 'samples/github/**'
+      - 'eng/public-specs-call.cs'
   workflow_dispatch:
 
 permissions:
