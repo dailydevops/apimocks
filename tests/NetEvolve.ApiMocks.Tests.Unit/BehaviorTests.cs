@@ -820,6 +820,84 @@ public class BehaviorTests
         _ = await Assert.That(exception!.Message).Contains(message);
     }
 
+    private const string Mixed = """
+        '/orders': {
+          'post': {
+            'requestBody': { 'content': { 'application/json': { 'schema': { '$ref': '#/components/schemas/Mixed' } } } },
+            'responses': { '200': { 'description': 'ok' } }
+          }
+        }
+        """;
+
+    private const string MixedSchemas = """
+        'Mixed': { 'type': 'object', 'properties': {
+          'flag': { 'type': 'boolean' },
+          'code': { 'type': 'string', 'nullable': true },
+          'count': { 'type': 'integer' },
+          'ratio': { 'type': 'number' },
+          'anything': {},
+          'tags': { 'type': 'array', 'items': { 'type': 'string' } },
+          'pet': { 'oneOf': [ { '$ref': '#/components/schemas/Cat' } ], 'discriminator': { 'propertyName': 'kind' } }
+        } },
+        'Cat': { 'type': 'object', 'required': [ 'kind' ], 'properties': { 'kind': { 'type': 'string' }, 'lives': { 'type': 'integer' } } }
+        """;
+
+    [Test]
+    [Arguments("""mock.Members<bool>(m => m.Name == "flag").RejectWhen(x => x, "no")""", """{"flag":true}""", 400)]
+    [Arguments(
+        """mock.Members<string>(m => m.Name == "code").RejectWhen(x => x == "a", "no")""",
+        """{"code":"a"}""",
+        400
+    )]
+    [Arguments("""mock.Members<string>(m => m.Name == "code").RejectWhen(x => true, "no")""", """{"code":null}""", 200)]
+    [Arguments(
+        """mock.Members<string>(m => m.Name == "tags").RejectWhen(x => x == "b", "no")""",
+        """{"tags":["a","b"]}""",
+        400
+    )]
+    [Arguments("""mock.Members<string>(m => m.Name == "tags").RejectWhen(x => true, "no")""", """{}""", 200)]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "count").RejectWhen(x => x == 100, "no")""",
+        """{"count":1e2}""",
+        400
+    )]
+    [Arguments(
+        """mock.Members<double>(m => m.Name == "ratio").RejectWhen(x => x < 1, "no")""",
+        """{"ratio":0.5}""",
+        400
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "lives").RejectWhen(x => x < 1, "no")""",
+        """{"pet":{"kind":"Cat","lives":0}}""",
+        400
+    )]
+    [Arguments(
+        """mock.Members<long>(m => m.Name == "count").RejectWhen(x => true, 422, "text/plain", "own")""",
+        """{"count":1}""",
+        422
+    )]
+    [Arguments("""mock.Body<Mixed>().RejectWhen(x => true, 409, "text/plain", "own")""", """{"count":1}""", 409)]
+    [Arguments("""mock.Body<Mixed>(o => o.Operation.Length > 0).RejectWhen(x => x.Flag == true, "no")""", "", 200)]
+    public async Task BodyRule_ReadsEveryKindOfValue(
+        string rule,
+        string body,
+        int expected,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var assembly = Load(
+            $"public sealed class B : IshopBehavior {{ public void Configure(shopBehaviorBuilder mock) => {rule}; }}",
+            new Spec("shop.json", Specs.Document(Mixed, MixedSchemas))
+        );
+        await using var host = await StartAsync(assembly, cancellationToken: cancellationToken);
+
+        var (status, _) = await BodyAsync(host, HttpMethod.Post, body, cancellationToken);
+
+        _ = await Assert.That(status).IsEqualTo(expected);
+    }
+
     [Test]
     public async Task Generate_WithoutBodyRules_DescribesNoBodies(CancellationToken cancellationToken = default)
     {
