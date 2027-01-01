@@ -207,6 +207,7 @@ public class ResponseTests
     [Test]
     [Arguments("'example': { 'a': 1 }, 'schema': { 'type': 'object', 'example': { 'a': 2 } }", "{'a':1}")]
     [Arguments("'examples': { 'x': { 'value': 1 }, 'y': { 'value': 2 } }", "1")]
+    [Arguments("'examples': { 'x': { 'summary': 's' }, 'y': { 'value': 2 } }, 'schema': { 'type': 'integer' }", "2")]
     [Arguments("'schema': { 'type': 'integer', 'example': 2, 'default': 3, 'enum': [ 4 ] }", "2")]
     [Arguments("'schema': { 'type': 'integer', 'default': 3, 'enum': [ 4 ] }", "3")]
     [Arguments("'schema': { 'type': 'integer', 'enum': [ 4, 5 ] }", "4")]

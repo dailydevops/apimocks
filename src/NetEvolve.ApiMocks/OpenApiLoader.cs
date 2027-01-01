@@ -805,7 +805,10 @@ internal static class OpenApiLoader
                 }
 
                 var example = MapExample(media, location);
-                var others = Examples(media.Example, media.Examples).Skip(1);
+                var all = Examples(media.Example, media.Examples).ToList();
+                // The first named example may have no inline value: then the next one takes its place.
+                example ??= all.FirstOrDefault();
+                var others = all.Skip(1);
                 result.Add(new(entry.Key, MapSchema(media.Schema, location + "/schema"), example, new(others)));
             }
 
