@@ -80,6 +80,8 @@ definitions="$(grep -E '(^|/)(orders|payments)\.(json|yaml)$|apimocks\.lock\.jso
 [[ -z "$definitions" ]] || { echo "definitions are in the image: $definitions"; exit 1; }
 ! grep -iE '(^|/)(nuget\.config|global\.json|fragment\.json)$' <<< "$files" ||
   { echo 'files of the build are in the image'; exit 1; }
+! grep -E '(^|/)web\.config$|\.staticwebassets\.[a-z]+\.json$' <<< "$files" ||
+  { echo 'build output of the Web SDK is in the image'; exit 1; }
 ! grep -E '\.(key|pfx|p12)$' <<< "$files" || { echo 'a private key is in the image'; exit 1; }
 # A file and not a pipe: grep may stop reading early, which pipefail would turn into "not found".
 docker export -o "$work/image.tar" "$container"
