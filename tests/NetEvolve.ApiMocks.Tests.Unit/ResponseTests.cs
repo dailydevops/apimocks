@@ -87,21 +87,51 @@ public class ResponseTests
     }
 
     [Test]
-    public async Task A_marked_path_parameter_in_front_of_other_segments_is_reported(
+    [Arguments("/branches/main", 200, "branch")]
+    [Arguments("/branches/feature/x", 200, "branch")]
+    [Arguments("/branches/main/protection", 200, "protection")]
+    [Arguments("/branches/feature/x/protection", 200, "protection")]
+    [Arguments("/branches/feature/x/protection/", 200, "protection")]
+    [Arguments("/branches/feature/x/protection/admins", 200, "admins")]
+    [Arguments("/branches/feature/x/rename", 200, "branch")]
+    [Arguments("/branches", 404, "")]
+    public async Task A_marked_path_parameter_takes_several_segments_in_front_of_others(
+        string path,
+        int status,
+        string body,
         CancellationToken cancellationToken = default
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var (operations, diagnostics) = Compile(
-            "'/branches/{branch}/protection': { 'get': { 'parameters': [ { 'name': 'branch', 'in': 'path',"
-                + " 'required': true, 'x-multi-segment': true, 'schema': { 'type': 'string' } } ],"
-                + " 'responses': { '200': { 'description': 'ok' } } } }"
+            $"{Marked("", "branch")}, {Marked("/protection", "protection")}, {Marked("/protection/admins", "admins")}"
         );
 
-        _ = await Assert.That(diagnostics).IsEqualTo("NAM0003");
-        _ = await Assert.That(operations[0].MultiSegmentParameter).IsNull();
+        var answer = await Send(operations, path, cancellationToken: cancellationToken);
+
+        _ = await Assert.That(diagnostics).IsEqualTo("");
+        _ = await Assert.That(answer.Status).IsEqualTo(status);
+        _ = await Assert.That(answer.Body).IsEqualTo(status == 200 ? $"\"{body}\"" : "");
     }
+
+    [Test]
+    public async Task A_path_without_the_segments_behind_is_not_found(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (operations, _) = Compile(Marked("/protection", "protection"));
+
+        var answer = await Send(operations, "/branches/feature/x", cancellationToken: cancellationToken);
+
+        _ = await Assert.That(answer.Status).IsEqualTo(404);
+    }
+
+    private static string Marked(string behind, string body) =>
+        $"'/branches/{{branch}}{behind}': {{ 'get': {{ 'parameters': [ {{ 'name': 'branch', 'in': 'path',"
+        + " 'required': true, 'x-multi-segment': true, 'schema': { 'type': 'string' } } ],"
+        + " 'responses': { '200': { 'description': 'ok', 'content': { 'application/json':"
+        + $" {{ 'example': '{body}' }} }} }} }} }} }}";
 
     private static async Task<Answer> Send(
         MockOperation[] operations,

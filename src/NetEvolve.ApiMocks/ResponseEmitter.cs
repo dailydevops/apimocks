@@ -347,7 +347,8 @@ internal sealed partial class ResponseEmitter
     }
 
     /// <summary>
-    /// The path parameter which takes several segments. Routing only allows that for the last segment.
+    /// The path parameter which takes several segments: a whole segment, followed only by literals and whole parameters,
+    /// which the runtime can match from the end. Only one of a path can.
     /// </summary>
     private string? MultiSegment(ApiOperation operation, string route, string[] segments, string pointer)
     {
@@ -355,27 +356,26 @@ internal sealed partial class ResponseEmitter
 
         foreach (var parameter in operation.Parameters)
         {
-            if (!parameter.MultiSegment)
+            var template = "{" + parameter.Name + "}";
+
+            if (!parameter.MultiSegment || !route.Contains(template))
             {
                 continue;
             }
 
-            var template = "{" + parameter.Name + "}";
+            var index = System.Array.IndexOf(segments, template);
 
             if (
-                segments.Length > 0
-                && segments[segments.Length - 1] == template
-                && route.EndsWith(template, StringComparison.Ordinal)
+                result is null
+                && index >= 0
+                && segments.Skip(index + 1).All(static x => x.IndexOf('{') < 0 || _parameter.Replace(x, "").Length == 0)
             )
             {
                 result = parameter.Name;
             }
-            else if (route.Contains(template))
+            else
             {
-                Unsupported(
-                    pointer,
-                    $"'{parameter.Name}' takes only one segment in '{route}', several only work at the end of a path"
-                );
+                Unsupported(pointer, $"'{parameter.Name}' takes only one segment in '{route}'");
             }
         }
 

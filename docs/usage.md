@@ -176,8 +176,9 @@ file and detailed build logs contain it.
 
 A path parameter takes one segment, as OpenAPI says. It also takes `/`, as in `/contents/src/app.cs`, if the definition
 marks it with `x-multi-segment: true` (GitHub), `x-ms-skip-url-encoding: true` (Azure) or `allowReserved: true`, and it
-is the whole last segment of the path. Nothing has to be set in the project. In front of other segments, as in
-`/branches/{branch}/protection`, a client has to encode `/` as `%2F`; the build names such operations.
+is a whole segment of the path. Nothing has to be set in the project. Other segments may follow, as in
+`/branches/{branch}/protection`: the longest match from the end wins, and a route of single segments wins over both.
+One parameter of a path can take several segments.
 
 ## Responses
 

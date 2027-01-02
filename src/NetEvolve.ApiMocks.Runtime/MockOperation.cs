@@ -24,7 +24,7 @@ public readonly record struct MockOperation(int Port, string Method, string Path
     }
 
     /// <summary>
-    /// Path parameter which is the last segment of <see cref="Path"/> and also takes <c>/</c>.
+    /// Path parameter which is a whole segment of <see cref="Path"/> and also takes <c>/</c>.
     /// </summary>
     public string? MultiSegmentParameter { get; init; }
 
