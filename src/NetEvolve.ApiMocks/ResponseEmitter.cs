@@ -84,6 +84,8 @@ internal sealed partial class ResponseEmitter
         var operations = new StringBuilder();
         var members = new StringBuilder();
         var bodies = new Dictionary<string, string>(StringComparer.Ordinal);
+        var shared = new Dictionary<string, string>(StringComparer.Ordinal);
+        var parameterFields = new StringBuilder();
         var mocked = new List<ApiRoute>();
         var routes = new Dictionary<(string Method, int Length), List<(string Path, string[] Segments)>>();
 
@@ -162,33 +164,47 @@ internal sealed partial class ResponseEmitter
                             ? ""
                             : $"                MultiSegmentParameter = {Literal(multiSegment)},\n"
                     )
-                    + $"                Parameters = new {Runtime}MockParameter[] "
-                    + $"{{{Parameters(operation, all: true)} }},\n"
+                    + $"                Parameters = {Shared(Parameters(operation, all: true))},\n"
                     + (_describeBodies ? BodyMembers(operation) : string.Empty)
                     + "            },\n"
             );
             builders.Add((index, names[index]));
             var (bodyRequired, readJson) = RequestBody(operation, index);
+            var read = Shared(Parameters(operation));
             _ = members.Append(
-                $"\n        private static readonly {Runtime}MockParameter[] Parameters{number} =\n"
-                    + $"            new {Runtime}MockParameter[] {{{Parameters(operation)} }};\n"
-                    + $"\n        private static global::System.Threading.Tasks.Task Operation{number}("
+                $"\n        private static global::System.Threading.Tasks.Task Operation{number}("
                     + "global::Microsoft.AspNetCore.Http.HttpContext context) =>\n"
                     + $"            {Runtime}MockResponse.HandleAsync(\n"
-                    + $"                context, Parameters{number}, {bodyRequired}, {readJson},\n"
+                    + $"                context, {read}, {bodyRequired}, {readJson},\n"
                     + $"                {Literal(Key(name, names[index]))}, {status}, "
                     + (contentType is null ? "null, default" : $"{Literal(contentType)}, {bodyField}")
                     + ");\n"
             );
         }
 
+        // Static fields are set in the order of the text, so the shared arrays come first.
         var source =
-            $"        public static readonly {Runtime}MockOperation[] Operations =\n"
+            $"{parameterFields}        public static readonly {Runtime}MockOperation[] Operations =\n"
             + $"            new {Runtime}MockOperation[]\n        {{\n{operations}        }};\n{members}";
 
         var scenarios = Scenarios(definition, name, builders);
 
         return new(source, scenarios, mocked, _diagnostics);
+
+        // Many operations have the same parameters, and nothing writes into the arrays.
+        string Shared(string items)
+        {
+            if (!shared.TryGetValue(items, out var field))
+            {
+                shared.Add(items, field = "Parameters" + shared.Count.ToString(CultureInfo.InvariantCulture));
+                _ = parameterFields.Append(
+                    $"        private static readonly {Runtime}MockParameter[] {field} =\n"
+                        + $"            new {Runtime}MockParameter[] {{{items} }};\n\n"
+                );
+            }
+
+            return field;
+        }
     }
 
     /// <summary>The last two arguments of <c>MockRequest.AcceptAsync</c>.</summary>
