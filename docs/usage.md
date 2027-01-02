@@ -167,6 +167,13 @@ the network. Only `https` is allowed (`http` for loopback addresses), URLs with 
 a protected definition has to be downloaded by you and included as a file. Do not put a secret into the URL: the project
 file and detailed build logs contain it.
 
+### Path parameters with several segments
+
+A path parameter takes one segment, as OpenAPI says. It also takes `/`, as in `/contents/src/app.cs`, if the definition
+marks it with `x-multi-segment: true` (GitHub), `x-ms-skip-url-encoding: true` (Azure) or `allowReserved: true`, and it
+is the whole last segment of the path. Nothing has to be set in the project. In front of other segments, as in
+`/branches/{branch}/protection`, a client has to encode `/` as `%2F`; the build names such operations.
+
 ## Responses
 
 Without a scenario an operation answers with its lowest 2xx status (else `default` as 200, else the lowest status). The

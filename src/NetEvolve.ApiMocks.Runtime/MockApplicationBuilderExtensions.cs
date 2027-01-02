@@ -155,10 +155,16 @@ public static class MockApplicationBuilderExtensions
 
                         foreach (var operation in operations)
                         {
-                            _ = Map(endpoints, operation.Method, operation.Path, operation.Handler);
+                            _ = Map(endpoints, operation.Method, Route(operation), operation.Handler);
                         }
                     })
         );
+
+    // A catch-all matches no segment as well, which is a request for another path.
+    private static string Route(MockOperation operation) =>
+        operation.MultiSegmentParameter is { } name
+            ? operation.Path.Replace("{" + name + "}", "{**" + name + ":required}", StringComparison.Ordinal)
+            : operation.Path;
 
     private static IEndpointConventionBuilder Map(
         IEndpointRouteBuilder endpoints,

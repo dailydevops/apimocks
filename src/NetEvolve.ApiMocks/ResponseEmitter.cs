@@ -150,12 +150,18 @@ internal sealed partial class ResponseEmitter
                 }
             }
             mocked.Add(new(operation.Method, route, pointer));
+            var multiSegment = MultiSegment(operation, route, segments, pointer);
 
             // Inline: static fields declared later are not set yet.
             _ = operations.Append(
                 $"            new {Runtime}MockOperation(Port, {Literal(operation.Method)}, {Literal(route)}, "
                     + $"Operation{number})\n            {{\n"
                     + $"                Name = {Literal(Key(name, names[index]))},\n"
+                    + (
+                        multiSegment is null
+                            ? ""
+                            : $"                MultiSegmentParameter = {Literal(multiSegment)},\n"
+                    )
                     + $"                Parameters = new {Runtime}MockParameter[] "
                     + $"{{{Parameters(operation, all: true)} }},\n"
                     + (_describeBodies ? BodyMembers(operation) : string.Empty)
@@ -322,6 +328,42 @@ internal sealed partial class ResponseEmitter
         return values.Count == 0 || schema.Type is not (ApiType.String or ApiType.Integer or ApiType.Any)
             ? "null"
             : $"new string[] {{ {string.Join(", ", values.Select(Literal))} }}";
+    }
+
+    /// <summary>
+    /// The path parameter which takes several segments. Routing only allows that for the last segment.
+    /// </summary>
+    private string? MultiSegment(ApiOperation operation, string route, string[] segments, string pointer)
+    {
+        string? result = null;
+
+        foreach (var parameter in operation.Parameters)
+        {
+            if (!parameter.MultiSegment)
+            {
+                continue;
+            }
+
+            var template = "{" + parameter.Name + "}";
+
+            if (
+                segments.Length > 0
+                && segments[segments.Length - 1] == template
+                && route.EndsWith(template, StringComparison.Ordinal)
+            )
+            {
+                result = parameter.Name;
+            }
+            else if (route.Contains(template))
+            {
+                Unsupported(
+                    pointer,
+                    $"'{parameter.Name}' takes only one segment in '{route}', several only work at the end of a path"
+                );
+            }
+        }
+
+        return result;
     }
 
     /// <summary>

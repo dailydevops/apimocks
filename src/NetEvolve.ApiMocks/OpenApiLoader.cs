@@ -656,11 +656,24 @@ internal static class OpenApiLoader
                 var schema = MapSchema(parameter.Schema, location + "/schema");
                 var examples = Examples(parameter.Example, parameter.Examples);
 
-                result.Add(new(name, known, parameter.Required, schema, isDefaultStyle, new(examples)));
+                var multiSegment = known == ApiParameterLocation.Path && IsMultiSegment(parameter);
+
+                result.Add(new(name, known, parameter.Required, schema, isDefaultStyle, new(examples), multiSegment));
             }
 
             return result;
         }
+
+        // OpenAPI cannot say that a path parameter takes '/'. GitHub and Azure mark it with an extension.
+        private static bool IsMultiSegment(IOpenApiParameter parameter) =>
+            parameter.AllowReserved
+            || IsTrue(parameter, "x-multi-segment")
+            || IsTrue(parameter, "x-ms-skip-url-encoding");
+
+        private static bool IsTrue(IOpenApiParameter parameter, string extension) =>
+            parameter.Extensions?.TryGetValue(extension, out var value) == true
+            && value is JsonNodeExtension { Node: { } node }
+            && node.GetValueKind() == System.Text.Json.JsonValueKind.True;
 
         /// <summary>Reports serializations which are not evaluated.</summary>
         /// <returns>Whether <c>style</c> and <c>explode</c> have their defaults.</returns>
@@ -687,7 +700,7 @@ internal static class OpenApiLoader
                 Unsupported(pointer + "/explode", "only the default of 'explode' is supported");
             }
 
-            if (parameter.AllowReserved)
+            if (parameter.AllowReserved && source != ApiParameterLocation.Path)
             {
                 Unsupported(pointer + "/allowReserved", "'allowReserved' is not evaluated");
             }

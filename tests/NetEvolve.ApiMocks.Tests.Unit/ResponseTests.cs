@@ -57,6 +57,52 @@ public class ResponseTests
         );
     }
 
+    [Test]
+    [Arguments("x-multi-segment", "/contents/src/app.cs", 200)]
+    [Arguments("x-ms-skip-url-encoding", "/contents/src/app.cs", 200)]
+    [Arguments("allowReserved", "/contents/src/app.cs", 200)]
+    [Arguments("x-multi-segment", "/contents/src%2Fapp.cs", 200)]
+    [Arguments("x-multi-segment", "/contents/app.cs", 200)]
+    [Arguments("x-multi-segment", "/contents", 404)]
+    [Arguments("x-other", "/contents/src/app.cs", 404)]
+    [Arguments("x-other", "/contents/src%2Fapp.cs", 200)]
+    public async Task A_marked_path_parameter_at_the_end_takes_several_segments(
+        string marker,
+        string path,
+        int status,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (operations, _) = Compile(
+            "'/contents/{path}': { 'get': { 'parameters': [ { 'name': 'path', 'in': 'path', 'required': true,"
+                + $" '{marker}': true, 'schema': {{ 'type': 'string' }} }} ],"
+                + " 'responses': { '200': { 'description': 'ok' } } } }"
+        );
+
+        var answer = await Send(operations, path, cancellationToken: cancellationToken);
+
+        _ = await Assert.That(answer.Status).IsEqualTo(status);
+    }
+
+    [Test]
+    public async Task A_marked_path_parameter_in_front_of_other_segments_is_reported(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (operations, diagnostics) = Compile(
+            "'/branches/{branch}/protection': { 'get': { 'parameters': [ { 'name': 'branch', 'in': 'path',"
+                + " 'required': true, 'x-multi-segment': true, 'schema': { 'type': 'string' } } ],"
+                + " 'responses': { '200': { 'description': 'ok' } } } }"
+        );
+
+        _ = await Assert.That(diagnostics).IsEqualTo("NAM0003");
+        _ = await Assert.That(operations[0].MultiSegmentParameter).IsNull();
+    }
+
     private static async Task<Answer> Send(
         MockOperation[] operations,
         string path,
