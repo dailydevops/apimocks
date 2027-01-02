@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Microsoft.CodeAnalysis.CSharp;
+using NetEvolve.CodeBuilder;
 
 /// <summary>Generates DTOs and their JSON code for one definition.</summary>
 /// <remarks>
@@ -35,8 +36,8 @@ internal sealed class DtoEmitter
     private readonly HashSet<string> _classNames = new(StringComparer.Ordinal);
     private readonly List<(string Class, string Interface)> _implementations = [];
     private readonly List<ApiDiagnostic> _diagnostics = [];
-    private readonly StringBuilder _dtos = new();
-    private readonly StringBuilder _json = new();
+    private readonly CSharpCodeBuilder _dtos = new();
+    private readonly CSharpCodeBuilder _json = new();
 
     private DtoEmitter(ApiDefinition definition, string space)
     {
@@ -181,7 +182,7 @@ internal sealed class DtoEmitter
         foreach (var variant in _implementations.Distinct().GroupBy(x => x.Class, x => x.Interface))
         {
             var type = variant.Key.Substring(variant.Key.LastIndexOf('.') + 1);
-            _ = _dtos.Append(
+            _ = _dtos.AppendInterpolated(
                 $"    public sealed partial class {type} : {string.Join(", ", variant)}\n    {{\n    }}\n\n"
             );
         }
@@ -217,7 +218,7 @@ internal sealed class DtoEmitter
             var contract = $"global::NetEvolve.ApiMocks.Runtime.IMockBody<{body.Key}>";
 
             // Static members, only used as type arguments: nothing is left of them without a body rule.
-            _ = _dtos.Append(
+            _ = _dtos.AppendInterpolated(
                 $"    public sealed partial class {type} : {contract}\n    {{\n"
                     + $"        static global::System.Collections.Generic.IReadOnlyList<string> {contract}.Operations =>\n"
                     + $"            new string[] {{{names} }};\n\n"
@@ -280,14 +281,16 @@ internal sealed class DtoEmitter
     private DtoRoot Root(string name, Shape shape)
     {
         var type = shape.Declared;
-        _ = _json.Append(
+        // Before the append: it writes into the same builder while its holes are evaluated.
+        var helper = Helper(shape);
+        _ = _json.AppendInterpolated(
             $$"""
                     public static {{type}} Read{{name}}(global::System.ReadOnlyMemory<byte> utf8Json)
                     {
                         var reader = _Start(utf8Json.Span);
                         try
                         {
-                            var value = R{{Helper(shape)}}(ref reader, null);
+                            var value = R{{helper}}(ref reader, null);
                             _End(ref reader);
                             return value;
                         }
@@ -295,7 +298,7 @@ internal sealed class DtoEmitter
                         {
                             // Rejected: read again, this time with the paths for the message.
                             reader = _Start(utf8Json.Span);
-                            _ = R{{Helper(shape)}}(ref reader, "$");
+                            _ = R{{helper}}(ref reader, "$");
                             _End(ref reader);
                             throw;
                         }
@@ -306,7 +309,7 @@ internal sealed class DtoEmitter
                         var buffer = new global::System.Buffers.ArrayBufferWriter<byte>();
                         using (var writer = new global::System.Text.Json.Utf8JsonWriter(buffer, _WriterOptions))
                         {
-                            W{{Helper(shape)}}(writer, value);
+                            W{{helper}}(writer, value);
                         }
 
                         return buffer.WrittenSpan.ToArray();
@@ -470,10 +473,10 @@ internal sealed class DtoEmitter
         var index = Helper(key);
         var property = Literal(schema.Discriminator!);
         var expected = Literal("one of " + string.Join(", ", schema.Variants.Select(x => Literal(x.Value))));
-        var read = new StringBuilder();
-        var write = new StringBuilder();
+        var read = new CSharpCodeBuilder();
+        var write = new CSharpCodeBuilder();
 
-        _ = _dtos.Append($"    public interface {type}\n    {{\n    }}\n\n");
+        _ = _dtos.AppendInterpolated($"    public interface {type}\n    {{\n    }}\n\n");
 
         foreach (var variant in schema.Variants.GroupBy(x => x.Component, StringComparer.Ordinal))
         {
@@ -481,16 +484,18 @@ internal sealed class DtoEmitter
             var helper = Helper(shape with { Nullable = false });
             var values = variant.Select(x => Literal(x.Value)).ToList();
             _implementations.Add((shape.Type, full));
-            _ = read.Append($"                {string.Join(" or ", values)} => R{helper}(ref reader, path),\n");
-            _ = write.Append(
+            _ = read.AppendInterpolated(
+                $"                {string.Join(" or ", values)} => R{helper}(ref reader, path),\n"
+            );
+            _ = write.AppendInterpolated(
                 $"                case {shape.Type} v:\n"
                     + $"                    _Variant(writer, buffer => W{helper}(buffer, v), {property}, "
                     + $"new string[] {{ {string.Join(", ", values)} }});\n"
-                    + "                    break;\n"
+                    + $"                    break;\n"
             );
         }
 
-        _ = _json.Append(
+        _ = _json.AppendInterpolated(
             $$"""
                     private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                     {
@@ -557,7 +562,7 @@ internal sealed class DtoEmitter
                     : $"while (reader.Read() && reader.TokenType != {Token}EndArray)\n"
                         + $"                {{\n                    list.Add(R{element}(ref reader, _Item(path, list.Count)));\n"
                         + "                }";
-            _ = _json.Append(
+            _ = _json.AppendInterpolated(
                 $$"""
                         private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                         {
@@ -606,7 +611,7 @@ internal sealed class DtoEmitter
                         + "                    reader.Read();\n"
                         + $"                    map[name] = R{element}(ref reader, _Member(path, name));\n"
                         + "                }";
-            _ = _json.Append(
+            _ = _json.AppendInterpolated(
                 $$"""
                         private static {{type}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                         {
@@ -657,7 +662,7 @@ internal sealed class DtoEmitter
             var inner = Helper(shape with { Nullable = false });
             index = _helpers.Count;
             _helpers.Add(key, index);
-            _ = _json.Append(
+            _ = _json.AppendInterpolated(
                 $$"""
                         private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path) =>
                             reader.TokenType == {{Token}}Null ? default({{key}}) : R{{inner}}(ref reader, path);
@@ -687,7 +692,7 @@ internal sealed class DtoEmitter
         // Lists, dictionaries and classes register with empty code and append their methods themselves.
         if (shape.Read.Length > 0 && !shape.Read.StartsWith("R", StringComparison.Ordinal))
         {
-            _ = _json.Append(
+            _ = _json.AppendInterpolated(
                 $$"""
                         private static {{key}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path) =>
                             {{shape.Read}};
@@ -725,11 +730,11 @@ internal sealed class DtoEmitter
         }
 
         _known.Add(cases, method = "_Known" + _known.Count.ToString(CultureInfo.InvariantCulture));
-        _ = _json.Append(
+        _ = _json.AppendInterpolated(
             $"    private static string {method}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)\n"
-                + "    {\n        if (!reader.ValueIsEscaped)\n        {\n"
-                + cases
-                + "        }\n\n        return _Text(ref reader, path);\n    }\n\n"
+                + $"    {{\n        if (!reader.ValueIsEscaped)\n        {{\n"
+                + $"{cases}"
+                + $"        }}\n\n        return _Text(ref reader, path);\n    }}\n\n"
         );
 
         return method + "(ref reader, path)";
@@ -789,9 +794,9 @@ internal sealed class DtoEmitter
         var type = Unique(_types, hint);
         var full = "global::" + _space + "." + type;
         var members = new HashSet<string>(StringComparer.Ordinal);
-        var declarations = new StringBuilder();
-        var read = new StringBuilder();
-        var write = new StringBuilder();
+        var declarations = new CSharpCodeBuilder();
+        var read = new CSharpCodeBuilder();
+        var write = new CSharpCodeBuilder();
 
         foreach (var value in values.Distinct(StringComparer.Ordinal))
         {
@@ -805,11 +810,13 @@ internal sealed class DtoEmitter
             }
 
             _ = declarations.Append(",\n");
-            _ = read.Append($"                {literal} => {full}.{member},\n");
-            _ = write.Append($"                {full}.{member} => {literal},\n");
+            _ = read.AppendInterpolated($"                {literal} => {full}.{member},\n");
+            _ = write.AppendInterpolated($"                {full}.{member} => {literal},\n");
         }
 
-        _ = _dtos.Append($"    public enum {type}{(isInteger ? " : long" : "")}\n    {{\n{declarations}    }}\n\n");
+        _ = _dtos.AppendInterpolated(
+            $"    public enum {type}{(isInteger ? " : long" : "")}\n    {{\n{declarations}    }}\n\n"
+        );
 
         var index = Helper(new Shape(full, string.Empty, string.Empty));
         var expected = Literal("one of " + string.Join(", ", values.Select(Literal)));
@@ -817,7 +824,7 @@ internal sealed class DtoEmitter
             ? ("String", Known(values.Distinct(StringComparer.Ordinal)), "WriteStringValue")
             : ("Number", "_Int64(ref reader, path)", "WriteNumberValue");
 
-        _ = _json.Append(
+        _ = _json.AppendInterpolated(
             $$"""
                     private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                     {
@@ -857,12 +864,12 @@ internal sealed class DtoEmitter
             "ReferenceEquals",
             "ToString",
         };
-        var declarations = new StringBuilder();
-        var locals = new StringBuilder();
-        var cases = new StringBuilder();
-        var checks = new StringBuilder();
-        var assignments = new StringBuilder();
-        var writes = new StringBuilder();
+        var declarations = new CSharpCodeBuilder();
+        var locals = new CSharpCodeBuilder();
+        var cases = new CSharpCodeBuilder();
+        var checks = new CSharpCodeBuilder();
+        var assignments = new CSharpCodeBuilder();
+        var writes = new CSharpCodeBuilder();
         var additional = schema.AdditionalProperties;
         var required = new HashSet<string>(schema.Required, StringComparer.Ordinal);
 
@@ -887,25 +894,25 @@ internal sealed class DtoEmitter
             var literal = Literal(json);
             var helper = Helper(shape);
 
-            _ = declarations.Append(
+            _ = declarations.AppendInterpolated(
                 $"        public {(isRequired ? "required " : "")}{declared} {name} {{ get; init; }}\n"
             );
-            _ = locals.Append($"            {declared} f{i} = default!;\n");
+            _ = locals.AppendInterpolated($"            {declared} f{i} = default!;\n");
             // Only required properties are tracked, an unread flag would be a compiler warning.
             var found = isRequired ? $" h{i} = true;" : string.Empty;
-            _ = cases.Append(
+            _ = cases.AppendInterpolated(
                 $"                    case {literal}: f{i} = R{helper}(ref reader, member);{found} break;\n"
             );
-            _ = assignments.Append($"                {name} = f{i},\n");
+            _ = assignments.AppendInterpolated($"                {name} = f{i},\n");
 
             if (isRequired)
             {
-                _ = locals.Append($"            var h{i} = false;\n");
-                _ = checks.Append(
+                _ = locals.AppendInterpolated($"            var h{i} = false;\n");
+                _ = checks.AppendInterpolated(
                     $"            if (!h{i})\n            {{\n                throw _Missing(path, {literal});\n"
-                        + "            }\n\n"
+                        + $"            }}\n\n"
                 );
-                _ = writes.Append(
+                _ = writes.AppendInterpolated(
                     $"            writer.WritePropertyName({literal});\n"
                         + $"            W{helper}(writer, value.{name});\n"
                 );
@@ -913,7 +920,7 @@ internal sealed class DtoEmitter
             else
             {
                 // ponytail: an explicit null of an optional nullable property is written back as absent.
-                _ = writes.Append(
+                _ = writes.AppendInterpolated(
                     $"            if (value.{name} is {{ }} p{i})\n            {{\n"
                         + $"                writer.WritePropertyName({literal});\n"
                         + $"                W{helper}(writer, p{i});\n            }}\n\n"
@@ -929,11 +936,13 @@ internal sealed class DtoEmitter
             var shape = ShapeOf(additional, type + "Value", pointer + "/additionalProperties", 0);
             var helper = Helper(shape);
             var map = $"global::System.Collections.Generic.Dictionary<string, {shape.Declared}>";
-            _ = declarations.Append(
+            _ = declarations.AppendInterpolated(
                 $"        public {map} AdditionalProperties {{ get; init; }} =\n"
-                    + "            new(global::System.StringComparer.Ordinal);\n"
+                    + $"            new(global::System.StringComparer.Ordinal);\n"
             );
-            _ = locals.Append($"            var rest = new {map}(global::System.StringComparer.Ordinal);\n");
+            _ = locals.AppendInterpolated(
+                $"            var rest = new {map}(global::System.StringComparer.Ordinal);\n"
+            );
             _ = assignments.Append("                AdditionalProperties = rest,\n");
             other = $"rest[name] = R{helper}(ref reader, member); break;";
 
@@ -955,11 +964,11 @@ internal sealed class DtoEmitter
             other = "throw _Error(member, \"no additional property\");";
         }
 
-        _ = _dtos.Append($"    public sealed partial class {type}\n    {{\n{declarations}    }}\n\n");
+        _ = _dtos.AppendInterpolated($"    public sealed partial class {type}\n    {{\n{declarations}    }}\n\n");
         var propertyName =
             properties.Count == 0 ? "_Text(ref reader, path)" : Known(properties.Select(property => property.Name));
 
-        _ = _json.Append(
+        _ = _json.AppendInterpolated(
             $$"""
                     private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path)
                     {

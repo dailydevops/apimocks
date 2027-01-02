@@ -18,6 +18,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.OpenApi" PrivateAssets="all" />
+    <PackageReference Include="NetEvolve.CodeBuilder" PrivateAssets="all" />
     <PackageReference Include="Microsoft.OpenApi.YamlReader" PrivateAssets="all" />
   </ItemGroup>
   <!-- Restore and pack declare the runtime as the only dependency of the package. The generator does not use it,

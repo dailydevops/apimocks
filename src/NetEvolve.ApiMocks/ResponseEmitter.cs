@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis.CSharp;
+using NetEvolve.CodeBuilder;
 
 /// <summary>
 /// Generates the routes of one definition, the checks of their requests and the response each of them sends without a
@@ -81,11 +82,11 @@ internal sealed partial class ResponseEmitter
     private ResponseResult Run(ApiDefinition definition, string name, IReadOnlyList<string> names)
     {
         var builders = new List<(int Index, string Name)>();
-        var operations = new StringBuilder();
-        var members = new StringBuilder();
+        var operations = new CSharpCodeBuilder();
+        var members = new CSharpCodeBuilder();
         var bodies = new Dictionary<string, string>(StringComparer.Ordinal);
         var shared = new Dictionary<string, string>(StringComparer.Ordinal);
-        var parameterFields = new StringBuilder();
+        var parameterFields = new CSharpCodeBuilder();
         var mocked = new List<ApiRoute>();
         var routes = new Dictionary<(string Method, int Length), List<(string Path, string[] Segments)>>();
 
@@ -146,7 +147,7 @@ internal sealed partial class ResponseEmitter
                 if (!bodies.TryGetValue(text, out bodyField))
                 {
                     bodies.Add(text, bodyField = "Body" + number);
-                    _ = members.Append(
+                    _ = members.AppendInterpolated(
                         $"\n        private static readonly byte[] {bodyField} = {Literal(text)}u8.ToArray();\n"
                     );
                 }
@@ -155,30 +156,26 @@ internal sealed partial class ResponseEmitter
             mocked.Add(new(operation.Method, route, pointer, multiSegment));
 
             // Inline: static fields declared later are not set yet.
-            _ = operations.Append(
+            _ = operations.AppendInterpolated(
                 $"            new {Runtime}MockOperation(Port, {Literal(operation.Method)}, {Literal(route)}, "
                     + $"Operation{number})\n            {{\n"
                     + $"                Name = {Literal(Key(name, names[index]))},\n"
-                    + (
-                        multiSegment is null
-                            ? ""
-                            : $"                MultiSegmentParameter = {Literal(multiSegment)},\n"
-                    )
+                    + $"{(multiSegment is null ? "" : $"                MultiSegmentParameter = {Literal(multiSegment)},\n")}"
                     + $"                Parameters = {Shared(Parameters(operation, all: true))},\n"
-                    + (_describeBodies ? BodyMembers(operation) : string.Empty)
-                    + "            },\n"
+                    + $"{(_describeBodies ? BodyMembers(operation) : string.Empty)}"
+                    + $"            }},\n"
             );
             builders.Add((index, names[index]));
             var (bodyRequired, readJson) = RequestBody(operation, index);
             var read = Shared(Parameters(operation));
-            _ = members.Append(
+            _ = members.AppendInterpolated(
                 $"\n        private static global::System.Threading.Tasks.Task Operation{number}("
-                    + "global::Microsoft.AspNetCore.Http.HttpContext context) =>\n"
+                    + $"global::Microsoft.AspNetCore.Http.HttpContext context) =>\n"
                     + $"            {Runtime}MockResponse.HandleAsync(\n"
                     + $"                context, {read}, {bodyRequired}, {readJson},\n"
                     + $"                {Literal(Key(name, names[index]))}, {status}, "
-                    + (contentType is null ? "null, default" : $"{Literal(contentType)}, {bodyField}")
-                    + ");\n"
+                    + $"{(contentType is null ? "null, default" : $"{Literal(contentType)}, {bodyField}")}"
+                    + $");\n"
             );
         }
 
@@ -197,7 +194,7 @@ internal sealed partial class ResponseEmitter
             if (!shared.TryGetValue(items, out var field))
             {
                 shared.Add(items, field = "Parameters" + shared.Count.ToString(CultureInfo.InvariantCulture));
-                _ = parameterFields.Append(
+                _ = parameterFields.AppendInterpolated(
                     $"        private static readonly {Runtime}MockParameter[] {field} =\n"
                         + $"            new {Runtime}MockParameter[] {{{items} }};\n\n"
                 );
@@ -236,7 +233,7 @@ internal sealed partial class ResponseEmitter
     /// </summary>
     private string Parameters(ApiOperation operation, bool all = false)
     {
-        var result = new StringBuilder();
+        var result = new CSharpCodeBuilder();
 
         foreach (var (parameter, kind, isList, allowed) in Described(operation))
         {
@@ -245,7 +242,7 @@ internal sealed partial class ResponseEmitter
                 continue;
             }
 
-            _ = result.Append(
+            _ = result.AppendInterpolated(
                 $" new {Runtime}MockParameter({Runtime}MockParameterLocation.{parameter.In}, "
                     + $"{Literal(parameter.Name)}, {(parameter.Required ? "true" : "false")}, "
                     + $"{Runtime}MockValueKind.{kind}, {(isList ? "true" : "false")}, {allowed}),"
