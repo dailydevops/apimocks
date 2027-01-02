@@ -164,7 +164,7 @@ public class CompositionTests
     }
 
     [Test]
-    [Arguments("'oneOf': [ { 'type': 'string' }, { 'type': 'integer' } ]")]
+    [Arguments("'oneOf': [ { 'type': 'number' }, { 'type': 'integer' } ]")]
     [Arguments("'anyOf': [ { '$ref': '#/components/schemas/B' } ]")]
     [Arguments(
         "'oneOf': [ { 'type': 'object', 'properties': { 'k': {} } } ], 'required': [ 'k' ], 'discriminator': { 'propertyName': 'k' }"

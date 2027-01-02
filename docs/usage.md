@@ -193,6 +193,18 @@ constraints such as `minimum`, `maxLength` or `pattern`; the build names the one
 
 `GET /_mock/health` and `GET /_mock/scenarios` are available on every port.
 
+### Unions
+
+A `oneOf` or `anyOf` without `discriminator` becomes a union type, if the JSON types of its members differ: at most one
+string, number, boolean, array and object each. The mock picks the member by the first token of a value.
+
+```csharp
+mock.GetPet.Respond200(new GetPetResponse(new Cat { Name = "Tom" }));
+```
+
+The class has the C# 15 union pattern, so the constructor may be left out. Other unions without `discriminator` are a
+`JsonElement` with a warning.
+
 ## Scenarios
 
 A scenario is a class with `[MockScenario]`, a parameterless constructor and the `I<Name>Scenario` interface of one or

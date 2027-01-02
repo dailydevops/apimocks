@@ -3,6 +3,7 @@ namespace NetEvolve.ApiMocks.Tests.Unit;
 using System;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -166,6 +167,45 @@ public class ResponseTests
         var answer = await Send(operations, "/files/a.txt/src/app/raw", cancellationToken: cancellationToken);
 
         _ = await Assert.That(answer.Status).IsEqualTo(200);
+    }
+
+    [Test]
+    [Arguments("\"a\"", 200)]
+    [Arguments("{\"name\":\"Tom\"}", 200)]
+    [Arguments("[1,2]", 200)]
+    [Arguments("1", 400)]
+    [Arguments("{\"name\":1}", 400)]
+    public async Task A_union_of_different_JSON_types_is_read_by_its_first_token(
+        string body,
+        int status,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (operations, diagnostics) = Compile(
+            "'/pets': { 'post': { 'requestBody': { 'required': true, 'content': { 'application/json': { 'schema': {"
+                + " 'oneOf': [ { 'type': 'string' }, { '$ref': '#/components/schemas/Cat' },"
+                + " { 'type': 'array', 'items': { 'type': 'integer' } } ] } } } },"
+                + " 'responses': { '200': { 'description': 'ok' } } } }",
+            "'Cat': { 'type': 'object', 'properties': { 'name': { 'type': 'string' } } }"
+        );
+        var builder = WebApplication.CreateSlimBuilder();
+        _ = builder.WebHost.UseTestServer();
+        await using var app = builder.Build();
+        _ = app.UseApiMocks(operations);
+        await app.StartAsync(cancellationToken: cancellationToken);
+        using var client = app.GetTestClient();
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+
+        using var response = await client.PostAsync(
+            new System.Uri("/pets", System.UriKind.Relative),
+            content,
+            cancellationToken
+        );
+
+        _ = await Assert.That(diagnostics).IsEqualTo("");
+        _ = await Assert.That((int)response.StatusCode).IsEqualTo(status);
     }
 
     private static string Marked(string behind, string body, string method = "get") =>

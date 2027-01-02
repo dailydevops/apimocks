@@ -482,6 +482,27 @@ internal sealed class SchemaComposer
             };
         }
 
+        // The members are composed once, they are also what a response value is generated from.
+        var composed = members.Select((x, i) => Schema(x, $"{pointer}/{i}", depth + 1, null)).ToList();
+        var choice = new ApiSchema
+        {
+            Nullable = nullable,
+            Example = shared.Example,
+            Default = shared.Default,
+            OneOf = new(composed),
+        };
+
+        // The reader can tell the variants apart by the first token of a value.
+        if (schema.Discriminator is null && shared.Properties.Count == 0 && composed.Count > 1)
+        {
+            var kinds = composed.Select(x => Kind(x, depth)).ToList();
+
+            if (kinds.All(x => x is not null) && kinds.Distinct().Count() == kinds.Count)
+            {
+                return choice with { IsChoice = true };
+            }
+        }
+
         Unsupported(
             schema.IsAnyOf ? pointer.Substring(0, pointer.Length - "oneOf".Length) + "anyOf" : pointer,
             schema.Discriminator is null
@@ -489,13 +510,38 @@ internal sealed class SchemaComposer
                 : "a 'discriminator' needs object schemas of 'components', it is a JsonElement"
         );
 
-        // The members only remain to generate a response value.
-        return new()
+        return choice;
+    }
+
+    /// <summary>The single JSON type of a value, <see langword="null"/> if there is none or it is not known.</summary>
+    private ApiType? Kind(ApiSchema schema, int depth)
+    {
+        if (schema.Reference is not null)
         {
-            Nullable = nullable,
-            Example = shared.Example,
-            Default = shared.Default,
-            OneOf = new(members.Select((x, i) => Schema(x, $"{pointer}/{i}", depth + 1, null))),
+            // A component which is being composed is recursive, its type is not known yet.
+            if (Target(schema.Reference) is not { } name || _composing.Contains(name))
+            {
+                return null;
+            }
+
+            if (Component(name, depth + 1) is not { } component)
+            {
+                return null;
+            }
+
+            schema = component;
+        }
+
+        if (schema.OneOf.Count > 0 || schema.Variants.Count > 0)
+        {
+            return null;
+        }
+
+        return schema.Type switch
+        {
+            ApiType.Integer => ApiType.Number,
+            ApiType.Any => schema.Properties.Count > 0 ? ApiType.Object : null,
+            var type => type,
         };
     }
 
