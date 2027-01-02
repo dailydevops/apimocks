@@ -61,6 +61,9 @@ public sealed class MockBodyRule<T> : IMockBehaviorRule
         yield return context =>
             MockRequest.JsonBody(context) is null
                 ? null
-                : reject(MockRequest.Once<T>(context, static c => T.Read(MockRequest.JsonBody(c)!.Value)));
+                : reject(
+                    MockRequest.ReadBody(context) as T
+                        ?? MockRequest.Once<T>(context, static c => T.Read(MockRequest.JsonBody(c)!.Value))
+                );
     }
 }

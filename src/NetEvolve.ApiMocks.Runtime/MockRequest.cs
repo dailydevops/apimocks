@@ -37,7 +37,7 @@ public static class MockRequest
         HttpContext context,
         MockParameter[] parameters,
         bool bodyRequired,
-        Action<ReadOnlyMemory<byte>>? readJson
+        Func<ReadOnlyMemory<byte>, object?>? readJson
     )
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -56,13 +56,16 @@ public static class MockRequest
             return false;
         }
 
+        object? value = null;
+
         if (
-            (CheckParameters(context, parameters) ?? CheckBody(context, body, bodyRequired, readJson)) is not { } reason
+            (CheckParameters(context, parameters) ?? CheckBody(context, body, bodyRequired, readJson, out value))
+            is not { } reason
         )
         {
             if (body.Length > 0)
             {
-                context.Features.Set(new RequestBody(WithoutMark(body)));
+                context.Features.Set(new RequestBody(WithoutMark(body), value));
             }
 
             return true;
@@ -129,6 +132,9 @@ public static class MockRequest
 
         return created;
     }
+
+    // What the check has read from the body, so that a rule does not read it a second time.
+    internal static object? ReadBody(HttpContext context) => context.Features.Get<RequestBody>()?.Value;
 
     /// <summary>The body of an accepted request without byte order mark, empty without one.</summary>
     /// <param name="context">Current request.</param>
@@ -202,12 +208,14 @@ public static class MockRequest
 
     /// <summary>Throws <see cref="JsonException"/> unless <paramref name="utf8Json"/> is one JSON value.</summary>
     /// <param name="utf8Json">Body of a request without schema.</param>
-    public static void CheckJson(ReadOnlyMemory<byte> utf8Json)
+    public static object? CheckJson(ReadOnlyMemory<byte> utf8Json)
     {
         var reader = new Utf8JsonReader(utf8Json.Span);
         _ = reader.Read();
         reader.Skip();
         _ = reader.Read();
+
+        return null;
     }
 
     /// <summary>The whole body, <see langword="null"/> if it is larger than the limit.</summary>
@@ -259,9 +267,12 @@ public static class MockRequest
         HttpContext context,
         ReadOnlyMemory<byte> body,
         bool required,
-        Action<ReadOnlyMemory<byte>>? readJson
+        Func<ReadOnlyMemory<byte>, object?>? readJson,
+        out object? value
     )
     {
+        value = null;
+
         if (body.Length == 0)
         {
             return required ? "the request body is required" : null;
@@ -274,7 +285,7 @@ public static class MockRequest
 
         try
         {
-            readJson(WithoutMark(body));
+            value = readJson(WithoutMark(body));
             return null;
         }
         catch (JsonException exception)
@@ -431,5 +442,5 @@ public static class MockRequest
         return body.WrittenMemory;
     }
 
-    private sealed record RequestBody(ReadOnlyMemory<byte> Bytes);
+    private sealed record RequestBody(ReadOnlyMemory<byte> Bytes, object? Value);
 }
