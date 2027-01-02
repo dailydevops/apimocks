@@ -35,6 +35,28 @@ public class GeneratorTests
     }
 
     [Test]
+    public async Task Unchecked_constraints_of_a_definition_are_reported_as_information(
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var spec = Specs.Document("", "'A': { 'type': 'integer', 'minimum': 1 }");
+
+        var diagnostics = Harness
+            .Driver([new Spec("/repo/orders.json", spec)])
+            .RunGenerators(Harness.Compilation, cancellationToken: cancellationToken)
+            .GetRunResult()
+            .Diagnostics;
+
+        var found = diagnostics.Single(d => d.Id == "NAM0015");
+        _ = await Assert.That(found.Severity).IsEqualTo(DiagnosticSeverity.Info);
+        _ = await Assert
+            .That(found.GetMessage(CultureInfo.InvariantCulture))
+            .Contains("requests are not checked against 'minimum', only examples are");
+    }
+
+    [Test]
     public async Task Of_two_definitions_with_the_same_file_name_only_the_first_is_mocked()
     {
         var spec = Specs.Document("'/a': { 'get': { 'responses': { '200': { 'description': 'ok' } } } }");

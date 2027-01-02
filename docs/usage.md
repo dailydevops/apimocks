@@ -175,7 +175,8 @@ type and format. Generated values are always the same.
 
 Requests are checked: unknown route 404, unknown method 405, invalid path, query or header parameter or JSON body 400, body above 1 MiB
 413. The header `X-Mock-Error` marks such an answer. Cookies, forms and multipart bodies are not checked, neither are
-constraints such as `maxLength` or `pattern`.
+constraints such as `minimum`, `maxLength` or `pattern`; the build names the ones of a definition as
+[NAM0015](diagnostics.md#nam0015).
 
 `GET /_mock/health` and `GET /_mock/scenarios` are available on every port.
 

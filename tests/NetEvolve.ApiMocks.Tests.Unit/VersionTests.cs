@@ -58,7 +58,7 @@ public class VersionTests
         var run = Harness.Run("InProcess", new Spec("orders.json", Matrix.Get(version)));
 
         _ = await Assert.That(run.Errors).IsEqualTo("");
-        _ = await Assert.That(run.Diagnostics).IsEqualTo("");
+        _ = await Assert.That(run.Diagnostics).IsEqualTo("NAM0015");
         _ = await Assert.That(run.Sources).IsEqualTo(expected.Sources);
     }
 

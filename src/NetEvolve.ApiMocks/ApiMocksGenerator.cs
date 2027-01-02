@@ -152,6 +152,15 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    private static readonly DiagnosticDescriptor _uncheckedConstraints = new(
+        "NAM0015",
+        "Constraints are not checked",
+        Format,
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true
+    );
+
     private static readonly Dictionary<string, DiagnosticDescriptor> _descriptors = new[]
     {
         _invalid,
@@ -161,6 +170,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
         _unsupportedVersion,
         _reservedPath,
         _contradictingExample,
+        _uncheckedConstraints,
     }.ToDictionary(static descriptor => descriptor.Id, StringComparer.Ordinal);
 
     private const int DefaultPort = 8080;
@@ -426,6 +436,12 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
             _ = ports.Add(port);
             Forward(definition, dtos.Diagnostics);
             Forward(definition, responses.Diagnostics);
+
+            if (definition.UncheckedConstraints.Length > 0)
+            {
+                var message = $"requests are not checked against {definition.UncheckedConstraints}, only examples are";
+                Forward(definition, [new ApiDiagnostic(ApiDiagnostic.UncheckedConstraints, "#", message)]);
+            }
             spaces.Add((space, name));
             routes.AddRange(responses.Routes.Select(route => (mocked.Count, port, route)));
             mocked.Add((definition, name, port));
