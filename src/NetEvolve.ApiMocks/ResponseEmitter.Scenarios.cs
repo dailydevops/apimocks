@@ -162,10 +162,8 @@ internal sealed partial class ResponseEmitter
                 // Without state in this class: only what a behavior uses is left after trimming.
                 _ = properties.Append(
                     $"                public {Runtime}MockParameterRule<{value}> {property} =>\n"
-                        + $"                    _mock.Parameters<{value}>(static p =>\n"
-                        + $"                        p.Operation == {Literal(operation)}\n"
-                        + $"                        && p.Location == {Runtime}MockParameterLocation.{parameter.In}\n"
-                        + $"                        && p.Name == {Literal(parameter.Name)});\n\n"
+                        + $"                    _mock.Parameters<{value}>(ApiMocksFilter({Literal(operation)}, "
+                        + $"{Runtime}MockParameterLocation.{parameter.In}, {Literal(parameter.Name)}));\n\n"
                 );
             }
 
@@ -184,10 +182,20 @@ internal sealed partial class ResponseEmitter
             );
         }
 
+        // One method for all rules instead of a lambda for each parameter of each operation.
+        var filter =
+            types.Length == 0
+                ? string.Empty
+                : $"        private static global::System.Func<{Runtime}MockBehaviorParameter, bool> ApiMocksFilter(\n"
+                    + $"            string operation,\n            {Runtime}MockParameterLocation location,\n"
+                    + "            string name) =>\n"
+                    + "            p => p.Operation == operation && p.Location == location && p.Name == name;\n\n";
+
         return $"    public interface I{name}Behavior\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
             + $"    public sealed class {builder} : {Runtime}MockBehaviorBuilder\n    {{\n"
             + $"        public {builder}(string behavior)\n            : base(behavior)\n        {{\n        }}\n\n"
             + members
+            + filter
             + types
             + "    }\n\n";
     }
