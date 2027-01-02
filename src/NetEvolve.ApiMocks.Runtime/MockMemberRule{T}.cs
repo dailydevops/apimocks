@@ -120,16 +120,13 @@ public sealed class MockMemberRule<T> : IMockBehaviorRule
 
         var text = element.ValueKind == JsonValueKind.String ? element.GetString()! : element.GetRawText();
 
-        // Most numbers are written as the type parses them, which needs no second text.
-        if (T.TryParse(text, CultureInfo.InvariantCulture, out var direct))
-        {
-            value = direct;
-
-            return true;
-        }
-
-        // A number may be written with an exponent, which the integer types do not parse.
-        if (element.ValueKind == JsonValueKind.Number && element.TryGetDecimal(out var number))
+        // A number may be written with an exponent, which the integer types do not parse. Digits alone are canonical
+        // already and need no second text.
+        if (
+            element.ValueKind == JsonValueKind.Number
+            && text.AsSpan().IndexOfAny('.', 'e', 'E') >= 0
+            && element.TryGetDecimal(out var number)
+        )
         {
             text = (number == decimal.Truncate(number) ? decimal.Truncate(number) : number).ToString(
                 "0.############################",
