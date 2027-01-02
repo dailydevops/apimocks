@@ -151,8 +151,8 @@ internal sealed partial class ResponseEmitter
                     );
                 }
             }
-            mocked.Add(new(operation.Method, route, pointer));
             var multiSegment = MultiSegment(operation, route, segments, pointer);
+            mocked.Add(new(operation.Method, route, pointer, multiSegment));
 
             // Inline: static fields declared later are not set yet.
             _ = operations.Append(
