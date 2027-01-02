@@ -23,6 +23,11 @@ public readonly record struct MockOperation(int Port, string Method, string Path
         init;
     }
 
+    /// <summary>
+    /// Path parameter which is the last segment of <see cref="Path"/> and also takes <c>/</c>.
+    /// </summary>
+    public string? MultiSegmentParameter { get; init; }
+
     /// <summary>The values a JSON request body can hold, written by the generator for behaviors.</summary>
     public string? BodyMembers { get; init; }
 }
