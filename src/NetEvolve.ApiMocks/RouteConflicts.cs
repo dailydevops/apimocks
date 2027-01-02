@@ -14,21 +14,22 @@ internal static class RouteConflicts
         IEnumerable<(int Definition, int Port, ApiRoute Route)> routes
     )
     {
-        // Without optional and catch-all parameters, only paths with equally many segments overlap.
-        var seen = new Dictionary<(int, string, int), List<(int Definition, ApiRoute Route, string[] Segments)>>();
+        var seen =
+            new Dictionary<(int, string), List<(int Definition, ApiRoute Route, string[] Segments, int Multi)>>();
 
         foreach (var (definition, port, route) in routes)
         {
             var segments = Segments(route.Path);
-            var key = (port, route.Method, segments.Length);
+            var multi = route.MultiSegment is { } name ? Array.IndexOf(segments, "{" + name + "}") : -1;
+            var key = (port, route.Method);
 
             if (!seen.TryGetValue(key, out var candidates))
             {
                 seen.Add(key, candidates = []);
             }
 
-            var (otherDefinition, otherRoute, _) = candidates.Find(candidate =>
-                candidate.Definition != definition && All(candidate.Segments, segments, Overlap)
+            var (otherDefinition, otherRoute, _, _) = candidates.Find(candidate =>
+                candidate.Definition != definition && Overlap(candidate.Segments, candidate.Multi, segments, multi)
             );
 
             if (otherRoute is not null)
@@ -36,8 +37,47 @@ internal static class RouteConflicts
                 yield return (definition, route, otherDefinition, otherRoute);
             }
 
-            candidates.Add((definition, route, segments));
+            candidates.Add((definition, route, segments, multi));
         }
+    }
+
+    // Without catch-all parameters, only paths with equally many segments overlap. A parameter with several segments
+    // leaves the segments in front of it and behind it to compare.
+    private static bool Overlap(string[] first, int firstMulti, string[] second, int secondMulti)
+    {
+        if (firstMulti < 0 && secondMulti < 0)
+        {
+            return first.Length == second.Length && All(first, second, Overlap);
+        }
+
+        if ((firstMulti < 0 && first.Length < second.Length) || (secondMulti < 0 && second.Length < first.Length))
+        {
+            return false;
+        }
+
+        var front = Math.Min(firstMulti < 0 ? int.MaxValue : firstMulti, secondMulti < 0 ? int.MaxValue : secondMulti);
+        var back = Math.Min(
+            firstMulti < 0 ? int.MaxValue : first.Length - firstMulti - 1,
+            secondMulti < 0 ? int.MaxValue : second.Length - secondMulti - 1
+        );
+
+        for (var index = 0; index < front; index++)
+        {
+            if (!Overlap(first[index], second[index]))
+            {
+                return false;
+            }
+        }
+
+        for (var index = 1; index <= back; index++)
+        {
+            if (!Overlap(first[first.Length - index], second[second.Length - index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Routing ignores a trailing slash.

@@ -7,8 +7,8 @@ using Microsoft.AspNetCore.Http;
 
 /// <summary>
 /// Routing only allows a catch-all at the end of a route. Operations with <see cref="MockOperation.MultiSegmentParameter"/>
-/// in front of other segments therefore share one catch-all route per method and prefix, which picks the operation by
-/// the segments behind the parameter. Routes of single segments keep their precedence over it.
+/// in front of other segments therefore share one catch-all route per prefix, which picks the operation by the method
+/// and the segments behind the parameter. Routes of single segments keep their precedence over it.
 /// </summary>
 internal static class MockSegmentRoutes
 {
@@ -22,7 +22,7 @@ internal static class MockSegmentRoutes
         IEnumerable<MockOperation> operations
     )
     {
-        var groups = new Dictionary<(string Method, string Prefix), List<Target>>();
+        var groups = new Dictionary<string, List<Target>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var operation in operations)
         {
@@ -37,11 +37,10 @@ internal static class MockSegmentRoutes
 
             // The names of the parameters in front differ between operations, the routes must not.
             var prefix = string.Join('/', segments.Take(index).Select(x => IsParameter(x) ? "{}" : x));
-            var key = (operation.Method.ToUpperInvariant(), prefix.ToUpperInvariant());
 
-            if (!groups.TryGetValue(key, out var targets))
+            if (!groups.TryGetValue(prefix, out var targets))
             {
-                groups.Add(key, targets = []);
+                groups.Add(prefix, targets = []);
             }
 
             targets.Add(new(operation, segments, index));
@@ -57,7 +56,12 @@ internal static class MockSegmentRoutes
             var first = targets[0];
             var path = "/" + string.Join('/', first.Segments.Take(first.Index).Append("{**apimocksRest:required}"));
 
-            yield return (first.Operation.Method, path, context => DispatchAsync(context, targets));
+            RequestDelegate dispatch = context => DispatchAsync(context, targets);
+
+            foreach (var method in targets.Select(x => x.Operation.Method).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                yield return (method, path, dispatch);
+            }
         }
     }
 
@@ -65,18 +69,35 @@ internal static class MockSegmentRoutes
     {
         var path = Split(context.Request.Path.Value ?? "");
 
+        var allowed = new List<string>();
+
         foreach (var target in targets)
         {
-            if (path.Length >= target.Segments.Length && Matches(target, path))
+            if (path.Length < target.Segments.Length || !Matches(target, path))
+            {
+                continue;
+            }
+
+            if (HttpMethods.Equals(target.Operation.Method, context.Request.Method))
             {
                 Assign(context, target, path);
 
                 return target.Operation.Handler(context);
             }
+
+            allowed.Add(target.Operation.Method);
         }
 
-        context.Response.StatusCode = StatusCodes.Status404NotFound;
-        context.Response.Headers[MockApplicationBuilderExtensions.ErrorHeader] = "route-not-found";
+        // Routing answers this for routes of single segments, here only the dispatcher knows the paths.
+        context.Response.StatusCode =
+            allowed.Count > 0 ? StatusCodes.Status405MethodNotAllowed : StatusCodes.Status404NotFound;
+        context.Response.Headers[MockApplicationBuilderExtensions.ErrorHeader] =
+            allowed.Count > 0 ? "method-not-allowed" : "route-not-found";
+
+        if (allowed.Count > 0)
+        {
+            context.Response.Headers.Allow = string.Join(", ", allowed.Distinct(StringComparer.OrdinalIgnoreCase));
+        }
 
         return System.Threading.Tasks.Task.CompletedTask;
     }
@@ -103,7 +124,8 @@ internal static class MockSegmentRoutes
     {
         var offset = path.Length - target.Segments.Length;
         var values = context.Request.RouteValues;
-        values.Clear();
+        // Values of mixed segments in front stay as routing read them.
+        _ = values.Remove("apimocksRest");
 
         for (var index = 0; index < target.Segments.Length; index++)
         {

@@ -63,6 +63,27 @@ public class ConflictTests
     }
 
     [Test]
+    [Arguments("/x/{p}", "/x/{a}/{b}", "NAM0010")]
+    [Arguments("/x/{p}/raw", "/x/a/b/raw", "NAM0010")]
+    [Arguments("/x/{p}", "/x", "")]
+    [Arguments("/x/{p}", "/y/a/b", "")]
+    [Arguments("/x/{p}/raw", "/x/a/b/edit", "")]
+    public async Task Several_segments_overlap_longer_paths(string marked, string other, string expected)
+    {
+        var document = Specs.Document(
+            $"'{marked}': {{ 'get': {{ 'parameters': [ {{ 'name': 'p', 'in': 'path', 'required': true,"
+                + " 'x-multi-segment': true, 'schema': { 'type': 'string' } } ],"
+                + " 'responses': { '200': { 'description': 'ok' } } } }"
+        );
+
+        var run = Harness.Run("InProcess", Orders(document), Payments(Document(other)));
+        var reversed = Harness.Run("InProcess", Orders(Document(other)), Payments(document));
+
+        _ = await Assert.That(run.Diagnostics).IsEqualTo(expected);
+        _ = await Assert.That(reversed.Diagnostics).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task Other_method_is_no_conflict()
     {
         var run = Harness.Run("InProcess", Orders(Document("/a")), Payments(Document("/a", "post")));

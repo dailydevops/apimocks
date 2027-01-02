@@ -127,8 +127,49 @@ public class ResponseTests
         _ = await Assert.That(answer.Status).IsEqualTo(404);
     }
 
-    private static string Marked(string behind, string body) =>
-        $"'/branches/{{branch}}{behind}': {{ 'get': {{ 'parameters': [ {{ 'name': 'branch', 'in': 'path',"
+    [Test]
+    [Arguments("POST", "/branches/main", 405)]
+    [Arguments("POST", "/branches/feature/x", 405)]
+    [Arguments("DELETE", "/branches/feature/x/rename", 405)]
+    [Arguments("POST", "/branches/feature/x/rename", 200)]
+    [Arguments("POST", "/other", 404)]
+    public async Task A_method_which_the_path_does_not_have_is_not_allowed(
+        string method,
+        string path,
+        int status,
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var (operations, _) = Compile($"{Marked("", "branch")}, {Marked("/rename", "rename", "post")}");
+
+        var answer = await Send(operations, path, method, cancellationToken);
+
+        _ = await Assert.That(answer.Status).IsEqualTo(status);
+    }
+
+    [Test]
+    public async Task Parameters_of_mixed_segments_in_front_are_kept(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        static string Required(string name, string more = "") =>
+            $"{{ 'name': '{name}', 'in': 'path', 'required': true, {more} 'schema': {{ 'type': 'string' }} }}";
+
+        var (operations, _) = Compile(
+            "'/files/{name}.{ext}/{path}/raw': { 'get': { 'parameters': [ "
+                + $"{Required("name")}, {Required("ext")}, {Required("path", "'x-multi-segment': true,")} ],"
+                + " 'responses': { '200': { 'description': 'ok' } } } }"
+        );
+
+        var answer = await Send(operations, "/files/a.txt/src/app/raw", cancellationToken: cancellationToken);
+
+        _ = await Assert.That(answer.Status).IsEqualTo(200);
+    }
+
+    private static string Marked(string behind, string body, string method = "get") =>
+        $"'/branches/{{branch}}{behind}': {{ '{method}': {{ 'parameters': [ {{ 'name': 'branch', 'in': 'path',"
         + " 'required': true, 'x-multi-segment': true, 'schema': { 'type': 'string' } } ],"
         + " 'responses': { '200': { 'description': 'ok', 'content': { 'application/json':"
         + $" {{ 'example': '{body}' }} }} }} }} }} }}";
