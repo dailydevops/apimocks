@@ -111,6 +111,36 @@ public sealed class ApiMocksSpecsTests : IAsyncDisposable
     }
 
     [Test]
+    public async Task Restore_accepts_only_the_content_of_the_lock_file()
+    {
+        _ = Run(update: true);
+        var locked = Lock;
+        File.Delete(Copy("Payments.json"));
+
+        var same = Run(update: true, configure: task => task.Locked = true);
+
+        _ = await Assert.That(same.Log.Errors).IsEqualTo("");
+        _ = await Assert.That(File.Exists(Copy("Payments.json"))).IsTrue();
+
+        File.Delete(Copy("Payments.json"));
+        Serve(context => context.Response.WriteAsync(Yaml));
+        var changed = Run(update: true, configure: task => task.Locked = true);
+
+        _ = await Assert.That(changed.Log.Errors).Contains("changed on the server");
+        _ = await Assert.That(File.Exists(Copy("Payments.json")) || File.Exists(Copy("Payments.yaml"))).IsFalse();
+        _ = await Assert.That(Lock).IsEqualTo(locked);
+    }
+
+    [Test]
+    public async Task Restore_needs_the_definition_in_the_lock_file()
+    {
+        var restore = Run(update: true, configure: task => task.Locked = true);
+
+        _ = await Assert.That(restore.Log.Errors).Contains("is not in specs/apimocks.lock.json");
+        _ = await Assert.That(_requests).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Yaml_is_stored_as_yaml_and_replaces_a_json_copy()
     {
         _ = Run(update: true);
