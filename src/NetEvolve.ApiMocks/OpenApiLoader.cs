@@ -401,6 +401,7 @@ internal static class OpenApiLoader
         private const string SchemaPrefix = "#/components/schemas/";
 
         private bool _securityReported;
+        private readonly SortedSet<string> _constraints = new(StringComparer.Ordinal);
 
         public ApiDefinition Map()
         {
@@ -442,6 +443,7 @@ internal static class OpenApiLoader
             return new()
             {
                 BasePath = BasePath(),
+                UncheckedConstraints = string.Join(", ", _constraints.Select(static keyword => $"'{keyword}'")),
                 Operations = new(operations),
                 Schemas = new(schemas),
             };
@@ -705,6 +707,24 @@ internal static class OpenApiLoader
             return isDefault;
         }
 
+        private void CollectConstraints(OpenApiSchema schema)
+        {
+            Add(schema.Minimum ?? schema.ExclusiveMinimum, "minimum");
+            Add(schema.Maximum ?? schema.ExclusiveMaximum, "maximum");
+            Add(schema.MinLength, "minLength");
+            Add(schema.MaxLength, "maxLength");
+            Add(schema.Pattern, "pattern");
+            Add(schema.MinItems, "minItems");
+
+            void Add(object? value, string keyword)
+            {
+                if (value is not null)
+                {
+                    _ = _constraints.Add(keyword);
+                }
+            }
+        }
+
         private ApiRequestBody? MapRequestBody(IOpenApiRequestBody? element, string pointer)
         {
             if (element is null)
@@ -871,6 +891,7 @@ internal static class OpenApiLoader
 
             var schema = (OpenApiSchema)element;
             ReportKeywords(schema, pointer);
+            CollectConstraints(schema);
 
             var type = schema.Type ?? default;
             var types = (int)(type & ~JsonSchemaType.Null);

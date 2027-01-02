@@ -18,6 +18,9 @@ internal sealed record ApiDefinition
 
     public EquatableArray<ApiDiagnostic> Diagnostics { get; init; }
 
+    /// <summary>Keywords like <c>'minimum'</c> which only examples are checked against, comma separated.</summary>
+    public string UncheckedConstraints { get; init; } = string.Empty;
+
     /// <summary>A definition with errors must not be used for code generation.</summary>
     public bool HasErrors => Diagnostics.Any(static diagnostic => ApiDiagnostic.IsError(diagnostic.Id));
 }

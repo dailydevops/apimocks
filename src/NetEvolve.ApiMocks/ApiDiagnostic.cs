@@ -13,6 +13,7 @@ internal sealed record ApiDiagnostic(string Id, string Pointer, string Message)
     public const string UnsupportedVersion = "NAM0005";
     public const string ReservedPath = "NAM0009";
     public const string ContradictingExample = "NAM0013";
+    public const string UncheckedConstraints = "NAM0015";
 
     public static bool IsError(string id) => id is Invalid or ExternalReference or UnsupportedVersion or ReservedPath;
 }

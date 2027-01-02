@@ -145,6 +145,21 @@ public class ExampleTests
     }
 
     [Test]
+    public async Task Unchecked_constraints_of_a_definition_are_collected_once()
+    {
+        var definition = OpenApiLoader.Load(
+            "a.json",
+            Specs.Json(
+                "{ 'openapi': '3.1.0', 'info': { 'title': 't', 'version': '1' }, 'paths': {}, 'components': "
+                    + "{ 'schemas': { 'A': { 'type': 'integer', 'minimum': 1 }, 'B': { 'type': 'integer', 'minimum': 2 },"
+                    + " 'C': { 'type': 'string', 'maxLength': 3 } } } }"
+            )
+        );
+
+        _ = await Assert.That(definition.UncheckedConstraints).IsEqualTo("'maxLength', 'minimum'");
+    }
+
+    [Test]
     public async Task The_first_of_several_schema_examples_is_used_and_all_are_checked()
     {
         var definition = OpenApiLoader.Load(

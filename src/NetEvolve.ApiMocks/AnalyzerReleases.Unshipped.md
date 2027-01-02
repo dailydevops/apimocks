@@ -18,3 +18,4 @@ NAM0011 | ApiMocks | Error | Invalid scenario
 NAM0012 | ApiMocks | Error | Duplicate scenario name
 NAM0013 | ApiMocks | Warning | Example contradicts its schema
 NAM0014 | ApiMocks | Error | Invalid behavior
+NAM0015 | ApiMocks | Info | Constraints are not checked

@@ -72,6 +72,13 @@ not checked.
 Error. A class which implements a behavior interface cannot be created: it is generic, not visible to the project or
 has no parameterless constructor.
 
+
+## NAM0015
+
+Information. The definition restricts values with `minimum`, `maximum`, their exclusive forms, `minLength`,
+`maxLength`, `pattern` or `minItems`. The message names the ones it found. Other constraints which are not checked,
+such as `maxItems`, are reported as [NAM0003](#nam0003). The mock accepts requests which violate them; only examples are
+checked against them, see [NAM0013](#nam0013). To reject such requests, write a behavior.
 ## NAM1001
 
 Error. `MockHosting` is not `InProcess`, `Standalone` or `Container`.
