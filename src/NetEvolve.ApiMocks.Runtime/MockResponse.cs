@@ -30,7 +30,7 @@ public static class MockResponse
         HttpContext context,
         MockParameter[] parameters,
         bool bodyRequired,
-        Action<ReadOnlyMemory<byte>>? readJson,
+        Func<ReadOnlyMemory<byte>, object?>? readJson,
         string operation,
         int status,
         string? contentType,

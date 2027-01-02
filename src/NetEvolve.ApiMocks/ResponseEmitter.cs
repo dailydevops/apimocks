@@ -216,7 +216,7 @@ internal sealed partial class ResponseEmitter
 
         if (_roots.TryGetValue((index, "Request"), out var root))
         {
-            return (required, $"static body => _ = global::{_space}.Json.Read{root.Name}(body)");
+            return (required, $"static body => global::{_space}.Json.Read{root.Name}(body)");
         }
 
         var isJson = body.Content.Any(static content =>
