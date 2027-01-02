@@ -98,6 +98,29 @@ public class GeneratorTests
     }
 
     [Test]
+    public async Task Change_of_an_unrelated_file_does_not_load_the_definition_again(
+        CancellationToken cancellationToken = default
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var spec = Specs.Document("'/a': { 'get': { 'responses': { '200': { 'description': 'ok' } } } }");
+        var before = new Spec("settings.json", "{}", isSpec: false);
+
+        var driver = Harness
+            .Driver([new Spec("orders.json", spec), before])
+            .RunGenerators(Harness.Compilation, cancellationToken: cancellationToken);
+        var result = driver
+            .ReplaceAdditionalText(before, new Spec("settings.json", "[]", isSpec: false))
+            .RunGenerators(Harness.Compilation, cancellationToken: cancellationToken)
+            .GetRunResult()
+            .Results[0];
+
+        var reasons = result.TrackedSteps["Loaded"].SelectMany(s => s.Outputs).Select(o => o.Reason);
+        _ = await Assert.That(string.Join(",", reasons)).IsEqualTo("Cached");
+    }
+
+    [Test]
     public async Task Change_that_keeps_the_model_does_not_regenerate(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
