@@ -380,6 +380,11 @@ internal sealed class DtoEmitter
             return Union(schema, hint, nesting);
         }
 
+        if (schema.IsChoice)
+        {
+            return Choice(schema, hint, pointer, nesting);
+        }
+
         // The composer has reported it.
         if (schema.OneOf.Count > 0)
         {
@@ -509,6 +514,78 @@ internal sealed class DtoEmitter
                     private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{full}} value)
                     {
                         switch (value)
+                        {
+            {{write}}                default:
+                                throw new global::System.Text.Json.JsonException("unknown variant of a union");
+                        }
+                    }
+
+
+            """
+        );
+
+        return new(full, $"R{index}(ref reader, path)", $"W{index}(writer, value);", schema.Nullable);
+    }
+
+    /// <summary>A union of variants whose JSON types differ, the reader picks one by the first token.</summary>
+    private Shape Choice(ApiSchema schema, string hint, string pointer, int nesting)
+    {
+        var type = Unique(_types, hint);
+        var full = "global::" + _space + "." + type;
+        var index = Helper(new Shape(full, string.Empty, string.Empty));
+        var constructors = new CSharpCodeBuilder();
+        var read = new CSharpCodeBuilder();
+        var write = new CSharpCodeBuilder();
+        var expected = new List<string>();
+
+        for (var i = 0; i < schema.OneOf.Count; i++)
+        {
+            var member = schema.OneOf[i];
+            var target = member;
+
+            while (target.Reference is { } reference)
+            {
+                target = _components[reference];
+            }
+
+            var kind = target.Type;
+            var (suffix, tokens, what) = kind switch
+            {
+                ApiType.String => ("Text", new[] { "String" }, "a string"),
+                ApiType.Integer or ApiType.Number => ("Number", new[] { "Number" }, "a number"),
+                ApiType.Boolean => ("Flag", new[] { "True", "False" }, "a boolean"),
+                ApiType.Array => ("List", new[] { "StartArray" }, "an array"),
+                _ => ("Object", new[] { "StartObject" }, "an object"),
+            };
+            var shape = ShapeOf(member, type + suffix, $"{pointer}/oneOf/{i}", nesting + 1) with { Nullable = false };
+            var helper = Helper(shape);
+            expected.Add(what);
+            _ = constructors.AppendInterpolated($"        public {type}({shape.Type} value) => Value = value;\n\n");
+            _ = read.AppendInterpolated(
+                $"                {string.Join(" or ", tokens.Select(x => Token + x))} => new {full}(R{helper}(ref reader, path)),\n"
+            );
+            _ = write.AppendInterpolated(
+                $"                case {shape.Type} v:\n                    W{helper}(writer, v);\n                    break;\n"
+            );
+        }
+
+        _ = _dtos.AppendInterpolated(
+            $"    [global::System.Runtime.CompilerServices.Union]\n"
+                + $"    public sealed class {type} : global::System.Runtime.CompilerServices.IUnion\n    {{\n"
+                + $"{constructors}"
+                + $"        public object? Value {{ get; }}\n    }}\n\n"
+        );
+        _ = _json.AppendInterpolated(
+            $$"""
+                    private static {{full}} R{{index}}(ref global::System.Text.Json.Utf8JsonReader reader, string? path) =>
+                        reader.TokenType switch
+                        {
+            {{read}}                _ => throw _Error(path, {{Literal(string.Join(" or ", expected))}}),
+                        };
+
+                    private static void W{{index}}(global::System.Text.Json.Utf8JsonWriter writer, {{full}} value)
+                    {
+                        switch (value.Value)
                         {
             {{write}}                default:
                                 throw new global::System.Text.Json.JsonException("unknown variant of a union");

@@ -34,6 +34,9 @@ internal sealed record ApiSchema
     /// </summary>
     public EquatableArray<ApiSchema> OneOf { get; init; }
 
+    /// <summary>Whether the JSON types of <see cref="OneOf"/> differ, so that it becomes a union type.</summary>
+    public bool IsChoice { get; init; }
+
     /// <summary>Whether <see cref="OneOf"/> holds only <c>anyOf</c>.</summary>
     public bool IsAnyOf { get; init; }
 
