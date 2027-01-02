@@ -85,7 +85,7 @@ internal sealed partial class ResponseEmitter
             + $"{Runtime}IApiMock.ProjectOperations =>\n            global::ApiMocksBehaviors.Operations();\n"
             + "    }\n\n";
 
-        return $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
+        return $"{ApiMocksGenerator.Header}#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
             + mock
             + Behaviors(definition, name, mocked)
             + $"    public interface I{name}Scenario\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
