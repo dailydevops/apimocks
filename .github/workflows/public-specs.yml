@@ -6,6 +6,7 @@ on:
     branches: [ main ]
     paths:
       - '.github/workflows/public-specs.yml'
+      - 'src/**'
       - 'eng/public-specs.sh'
       - 'eng/github-sample.sh'
       - 'samples/github/**'
