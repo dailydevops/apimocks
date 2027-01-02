@@ -113,6 +113,12 @@ Error. `specs/apimocks.lock.json` cannot be read.
 
 Error. `MockHttps` is not `true` or `false`.
 
+## NAM1011
+
+Error. `RestoreApiMocksSpecs` did not get what `specs/apimocks.lock.json` describes: the definition is not in the lock
+file with this URL, or the server sends other content. Nothing is written. If the change is intended, run
+`dotnet build -t:UpdateApiMocksSpecs` and check the new lock file in.
+
 ## External references
 
 A `$ref` may point to another file of the project, which has to be an `AdditionalFiles` item. The path is relative to

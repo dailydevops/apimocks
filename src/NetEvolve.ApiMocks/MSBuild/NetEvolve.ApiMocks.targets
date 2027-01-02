@@ -101,6 +101,18 @@
     <NetEvolve.ApiMocks.ApiMocksSpecs ProjectDirectory="$(MSBuildProjectDirectory)" Specs="@(_ApiMocksUrlSpec)" Update="true" GeneratorFolder="$(_ApiMocksAnalyzerFolder)" Only="$(Spec)" />
   </Target>
 
+  <!-- Loads copies which are not checked in: fails if the server has other content than the lock file describes. -->
+  <Target Name="RestoreApiMocksSpecs" DependsOnTargets="_ApiMocksUrlSpecs">
+    <NetEvolve.ApiMocks.ApiMocksSpecs
+      ProjectDirectory="$(MSBuildProjectDirectory)"
+      Specs="@(_ApiMocksUrlSpec)"
+      Update="true"
+      Locked="true"
+      GeneratorFolder="$(_ApiMocksAnalyzerFolder)"
+      Only="$(Spec)"
+    />
+  </Target>
+
   <!-- PublishAot set here would be too late for restore, so the settings stay in the project and are only checked. -->
   <Target Name="ValidateApiMocks" BeforeTargets="PrepareForBuild">
     <!-- MSBuild compares case-insensitively, the generator does not. -->

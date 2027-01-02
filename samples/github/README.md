@@ -14,7 +14,7 @@ not checked in) and start the mock:
 
 ```bash
 dotnet build ../../src/NetEvolve.ApiMocks
-dotnet build -t:UpdateApiMocksSpecs
+dotnet build -t:RestoreApiMocksSpecs
 dotnet dev-certs https
 dotnet run -c Release
 ```

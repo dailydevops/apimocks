@@ -162,6 +162,11 @@ dotnet build -t:UpdateApiMocksSpecs                    # load all URLs
 dotnet build -t:UpdateApiMocksSpecs -p:Spec=Payments   # only one
 ```
 
+If a copy is not checked in, for example because of its size, load it with
+`dotnet build -t:RestoreApiMocksSpecs`. It accepts only the content which the lock file describes
+([NAM1011](diagnostics.md#nam1011)) and never changes the lock file. `UpdateApiMocksSpecs` accepts whatever the server
+sends.
+
 The copy is stored in `specs/` together with `specs/apimocks.lock.json`; check both in. A normal build never accesses
 the network. Only `https` is allowed (`http` for loopback addresses), URLs with user name or password are rejected, and
 a protected definition has to be downloaded by you and included as a file. Do not put a secret into the URL: the project

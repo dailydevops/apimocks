@@ -45,6 +45,11 @@ public sealed class ApiMocksSpecs : Microsoft.Build.Utilities.Task
 
     public bool Update { get; set; }
 
+    /// <summary>
+    /// Loads only what the lock file describes: other content is an error, and the lock file is not written.
+    /// </summary>
+    public bool Locked { get; set; }
+
     /// <summary>Restricts an update to the definition with this name.</summary>
     public string Only { get; set; } = "";
 
@@ -192,6 +197,20 @@ public sealed class ApiMocksSpecs : Microsoft.Build.Utilities.Task
 
     private void Load(string name, string url, Uri address, JsonObject entries)
     {
+        var locked = entries[name] as JsonObject;
+
+        if (Locked && Text(locked, "urlSha256") != Sha256(Encoding.UTF8.GetBytes(url)))
+        {
+            Error(
+                "NAM1011",
+                "ApiMocksSpec '"
+                    + name
+                    + "' is not in specs/apimocks.lock.json with this URL, load it with "
+                    + "UpdateApiMocksSpecs."
+            );
+            return;
+        }
+
         try
         {
             var (content, etag) = Download(address, Condition(name, url, entries));
@@ -205,12 +224,31 @@ public sealed class ApiMocksSpecs : Microsoft.Build.Utilities.Task
             var extension = Validate(content);
             var file = name + extension;
             var hash = ContentHash(content);
+
+            if (Locked && (hash != Text(locked, "sha256") || file != Text(locked, "file")))
+            {
+                Error(
+                    "NAM1011",
+                    "ApiMocksSpec '"
+                        + name
+                        + "' changed on the server, specs/apimocks.lock.json has another "
+                        + "checksum. Nothing was written."
+                );
+                return;
+            }
+
             var path = Path.Combine(Folder, file);
             _ = Directory.CreateDirectory(Folder);
 
             if (!File.Exists(path) || ContentHash(File.ReadAllBytes(path)) != hash)
             {
                 Replace(path, content);
+            }
+
+            if (Locked)
+            {
+                Log.LogMessage(MessageImportance.High, "{0}: specs/{1} matches the lock file.", name, file);
+                return;
             }
 
             // The format changed: the old copy would be a second definition with the same name. Only a file which an

@@ -40,9 +40,8 @@ XML
 ! dotnet build -c Release > missing.log 2>&1 || { echo 'the build passed without the definition'; exit 1; }
 grep -q 'UpdateApiMocksSpecs' missing.log || { cat missing.log; exit 1; }
 
-dotnet build -t:UpdateApiMocksSpecs > update.log 2>&1 || { cat update.log; exit 1; }
-diff specs/apimocks.lock.json "$repository/samples/github/specs/apimocks.lock.json" ||
-  { echo 'the lock file of the sample does not match the definition'; exit 1; }
+# Fails if the server sends other content than the lock file of the sample describes.
+dotnet build -t:RestoreApiMocksSpecs > restore.log 2>&1 || { cat restore.log; exit 1; }
 
 start="$(date +%s)"
 dotnet build -c Release > build.log 2>&1 || { grep -m20 ' error ' build.log; exit 1; }
