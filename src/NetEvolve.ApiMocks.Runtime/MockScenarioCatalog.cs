@@ -5,6 +5,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Primitives;
 
 /// <summary>All scenarios of a mock, set up once at startup and read only afterwards.</summary>
 internal sealed class MockScenarioCatalog
@@ -62,11 +63,18 @@ internal sealed class MockScenarioCatalog
     /// the header, of the instance, then the default ones.
     /// </summary>
     /// <returns><see langword="false"/> if the header is too long or names an unknown scenario.</returns>
-    public bool TrySelect(IReadOnlyList<string?> header, string operation, HttpContext context, out MockRule? rule)
+    // The header stays a struct: as a list it would be boxed for every request.
+    public bool TrySelect(StringValues header, string operation, HttpContext context, out MockRule? rule)
     {
         rule = null;
 
-        if (Split(header.Count == 0 ? null : string.Join(',', header)) is not { } requested)
+        // No scenario is asked for: nothing to split, combine or search.
+        if (header.Count == 0 && _instance.Length == 0 && _defaults.Length == 0)
+        {
+            return true;
+        }
+
+        if (Split(header.Count == 0 ? null : header.ToString()) is not { } requested)
         {
             return false;
         }
