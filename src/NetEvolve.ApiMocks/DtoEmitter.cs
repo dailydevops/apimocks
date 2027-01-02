@@ -187,7 +187,8 @@ internal sealed class DtoEmitter
         }
 
         var source =
-            "#nullable enable\n#pragma warning disable CS1591\nnamespace "
+            ApiMocksGenerator.Header
+            + "#nullable enable\n#pragma warning disable CS1591\nnamespace "
             + _space
             + "\n{\n"
             + _dtos

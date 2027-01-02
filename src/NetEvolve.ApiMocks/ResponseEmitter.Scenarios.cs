@@ -85,13 +85,14 @@ internal sealed partial class ResponseEmitter
             + $"{Runtime}IApiMock.ProjectOperations =>\n            global::ApiMocksBehaviors.Operations();\n"
             + "    }\n\n";
 
-        return $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
+        return ApiMocksGenerator.Header
+            + $"#nullable enable\n#pragma warning disable CS1591\nnamespace {_space}\n{{\n"
             + mock
             + Behaviors(definition, name, mocked)
             + $"    public interface I{name}Scenario\n    {{\n        void Configure({builder} mock);\n    }}\n\n"
             + $"    public sealed class {builder}\n    {{\n        internal {builder}()\n        {{\n        }}\n\n"
-            + members
-            + types
+            + members.ToString()
+            + types.ToString()
             + "        internal void AddTo(global::System.Collections.Generic.IDictionary<string, "
             + $"{Runtime}MockOperationBuilder> rules)\n        {{\n{rules}        }}\n    }}\n}}\n";
     }
