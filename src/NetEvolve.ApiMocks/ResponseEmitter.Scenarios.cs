@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using NetEvolve.CodeBuilder;
 
 /// <summary>Generates <c>I{Name}Behavior</c>, <c>{Name}BehaviorBuilder</c>, <c>I{Name}Scenario</c> and
 /// <c>{Name}ScenarioBuilder</c> of one definition.</summary>
@@ -22,14 +23,14 @@ internal sealed partial class ResponseEmitter
     private string Scenarios(ApiDefinition definition, string name, IReadOnlyList<(int Index, string Name)> mocked)
     {
         var builder = name + "ScenarioBuilder";
-        var members = new StringBuilder();
-        var types = new StringBuilder();
-        var rules = new StringBuilder();
+        var members = new CSharpCodeBuilder();
+        var types = new CSharpCodeBuilder();
+        var rules = new CSharpCodeBuilder();
 
         foreach (var (index, operation) in mocked)
         {
             var type = operation + "Builder";
-            var methods = new StringBuilder();
+            var methods = new CSharpCodeBuilder();
             var pointer =
                 "#/paths/"
                 + Escape(definition.Operations[index].Path)
@@ -44,29 +45,30 @@ internal sealed partial class ResponseEmitter
             }
 
             // Created on first use: a scenario usually configures only a few operations.
-            _ = members.Append(
+            _ = members.AppendInterpolated(
                 $"        private {type}? _{operation};\n"
                     + $"        public {type} {operation} => _{operation} ??= new {type}();\n\n"
             );
-            _ = types.Append(
+            var requestType = RequestType(definition.Operations[index], index);
+            _ = types.AppendInterpolated(
                 $"        public sealed class {type} : {Runtime}MockOperationBuilder\n        {{\n"
                     + $"            internal {type}()\n            {{\n            }}\n\n"
                     + $"            private {type}({type} source, global::System.Func<{Context}, bool> predicate)\n"
-                    + "                : base(source, predicate)\n            {\n            }\n\n"
+                    + $"                : base(source, predicate)\n            {{\n            }}\n\n"
                     + $"            public {type} When(global::System.Func<Request, bool> predicate)\n"
-                    + "            {\n"
-                    + "                global::System.ArgumentNullException.ThrowIfNull(predicate);\n"
+                    + $"            {{\n"
+                    + $"                global::System.ArgumentNullException.ThrowIfNull(predicate);\n"
                     + $"                return new {type}(\n                    this,\n"
                     + $"                    context => predicate({Runtime}MockRequest.Once<Request>(context, static c => new Request(c)))\n"
-                    + "                );\n"
-                    + "            }\n\n"
+                    + $"                );\n"
+                    + $"            }}\n\n"
                     + $"            public new {type} Delay(global::System.TimeSpan delay)\n            {{\n"
-                    + "                _ = base.Delay(delay);\n                return this;\n            }\n"
-                    + methods
-                    + RequestType(definition.Operations[index], index)
-                    + "        }\n\n"
+                    + $"                _ = base.Delay(delay);\n                return this;\n            }}\n"
+                    + $"{methods}"
+                    + $"{requestType}"
+                    + $"        }}\n\n"
             );
-            _ = rules.Append(
+            _ = rules.AppendInterpolated(
                 $"            if (_{operation} is not null)\n            {{\n"
                     + $"                rules[{Literal(Key(name, operation))}] = _{operation};\n            }}\n"
             );
@@ -140,13 +142,13 @@ internal sealed partial class ResponseEmitter
     private string Behaviors(ApiDefinition definition, string name, IReadOnlyList<(int Index, string Name)> mocked)
     {
         var builder = name + "BehaviorBuilder";
-        var members = new StringBuilder();
-        var types = new StringBuilder();
+        var members = new CSharpCodeBuilder();
+        var types = new CSharpCodeBuilder();
 
         foreach (var (index, operation) in mocked)
         {
             var type = operation + "Rules";
-            var properties = new StringBuilder();
+            var properties = new CSharpCodeBuilder();
             var operationOf = definition.Operations[index];
 
             // Parameters without a kind are not checked, so no rule can concern them.
@@ -161,7 +163,7 @@ internal sealed partial class ResponseEmitter
                 }
 
                 // Without state in this class: only what a behavior uses is left after trimming.
-                _ = properties.Append(
+                _ = properties.AppendInterpolated(
                     $"                public {Runtime}MockParameterRule<{value}> {property} =>\n"
                         + $"                    _mock.Parameters<{value}>(ApiMocksFilter({Literal(operation)}, "
                         + $"{Runtime}MockParameterLocation.{parameter.In}, {Literal(parameter.Name)}));\n\n"
@@ -173,13 +175,13 @@ internal sealed partial class ResponseEmitter
                 continue;
             }
 
-            _ = members.Append($"        public {type} {operation} => new {type}(this);\n\n");
-            _ = types.Append(
+            _ = members.AppendInterpolated($"        public {type} {operation} => new {type}(this);\n\n");
+            _ = types.AppendInterpolated(
                 $"        public sealed class {type}\n        {{\n"
                     + $"            private readonly {Runtime}MockBehaviorBuilder _mock;\n\n"
                     + $"            internal {type}({Runtime}MockBehaviorBuilder mock) => _mock = mock;\n\n"
-                    + properties
-                    + "        }\n\n"
+                    + $"{properties}"
+                    + $"        }}\n\n"
             );
         }
 
@@ -203,8 +205,8 @@ internal sealed partial class ResponseEmitter
 
     private string RequestType(ApiOperation operation, int index)
     {
-        var properties = new StringBuilder();
-        var assignments = new StringBuilder();
+        var properties = new CSharpCodeBuilder();
+        var assignments = new CSharpCodeBuilder();
         foreach (var (parameter, type0, isList, name) in Typed(operation))
         {
             var type = type0;
@@ -225,8 +227,10 @@ internal sealed partial class ResponseEmitter
                 values = required ? values + "[0]" : $"{values} is [var v{name}, ..] ? v{name} : null";
             }
 
-            _ = properties.Append($"                public {type}{(required ? "" : "?")} {name} {{ get; }}\n\n");
-            _ = assignments.Append($"                    {name} = {values};\n");
+            _ = properties.AppendInterpolated(
+                $"                public {type}{(required ? "" : "?")} {name} {{ get; }}\n\n"
+            );
+            _ = assignments.AppendInterpolated($"                    {name} = {values};\n");
         }
 
         if (operation.RequestBody is not null)
@@ -234,17 +238,17 @@ internal sealed partial class ResponseEmitter
             if (_roots.TryGetValue((index, "Request"), out var root))
             {
                 var type = root.Type.TrimEnd('?') + "?";
-                _ = properties.Append($"                public {type} Body {{ get; }}\n\n");
-                _ = assignments.Append(
+                _ = properties.AppendInterpolated($"                public {type} Body {{ get; }}\n\n");
+                _ = assignments.AppendInterpolated(
                     $"                    Body = {Runtime}MockRequest.JsonBody(context) is {{ }} json\n"
                         + $"                        ? global::{_space}.Json.Read{root.Name}(json)\n"
-                        + "                        : null;\n"
+                        + $"                        : null;\n"
                 );
             }
             else
             {
                 _ = properties.Append("                public global::System.ReadOnlyMemory<byte> Body { get; }\n\n");
-                _ = assignments.Append($"                    Body = {Runtime}MockRequest.Body(context);\n");
+                _ = assignments.AppendInterpolated($"                    Body = {Runtime}MockRequest.Body(context);\n");
             }
         }
 
@@ -259,7 +263,7 @@ internal sealed partial class ResponseEmitter
     /// The method <c>Respond{status}</c>. Ranges and <see langword="default"/> take the status, the body has the type of the
     /// response.
     /// </summary>
-    private void Method(StringBuilder methods, ApiResponse response, int index, string pointer)
+    private void Method(CSharpCodeBuilder methods, ApiResponse response, int index, string pointer)
     {
         var isDefault = response.Status == "default";
         var isRange = !isDefault && response.Status[1] == 'X';
@@ -277,7 +281,7 @@ internal sealed partial class ResponseEmitter
         var suffix = isDefault ? "Default" : response.Status;
         var status = isDefault || isRange ? "status" : response.Status;
         var parameters = new List<string>();
-        var check = new StringBuilder();
+        var check = new CSharpCodeBuilder();
 
         if (isDefault || isRange)
         {
@@ -287,11 +291,11 @@ internal sealed partial class ResponseEmitter
         if (isRange)
         {
             var last = (first + 99).ToString(CultureInfo.InvariantCulture);
-            _ = check.Append(
+            _ = check.AppendInterpolated(
                 $"                global::System.ArgumentOutOfRangeException.ThrowIfLessThan(status, {first});\n"
-                    + "                global::System.ArgumentOutOfRangeException.ThrowIfGreaterThan(status, "
-                    + last
-                    + ");\n"
+                    + $"                global::System.ArgumentOutOfRangeException.ThrowIfGreaterThan(status, "
+                    + $"{last}"
+                    + $");\n"
             );
         }
 
@@ -335,7 +339,7 @@ internal sealed partial class ResponseEmitter
             arguments = Literal(type) + ", " + value;
         }
 
-        _ = methods.Append(
+        _ = methods.AppendInterpolated(
             $"\n            public void Respond{suffix}({string.Join(", ", parameters)})\n            {{\n"
                 + $"{check}                RespondRaw({status}, {arguments});\n            }}\n"
         );

@@ -8,6 +8,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using NetEvolve.CodeBuilder;
 
 /// <summary>A class of the mock project which implements a behavior interface.</summary>
 /// <param name="Type">Fully qualified name of the class.</param>
@@ -65,8 +66,8 @@ internal sealed record BehaviorClass(string Type, string? Problem)
     {
         const string Runtime = "global::NetEvolve.ApiMocks.Runtime.";
         const string List = "global::System.Collections.Generic.List";
-        var entries = new StringBuilder();
-        var methods = new StringBuilder();
+        var entries = new CSharpCodeBuilder();
+        var methods = new CSharpCodeBuilder();
         var number = 0;
 
         foreach (var behavior in behaviors)
@@ -75,13 +76,13 @@ internal sealed record BehaviorClass(string Type, string? Problem)
                 behavior.Type.Substring(behavior.Type.LastIndexOf('.') + 1).Replace("global::", string.Empty),
                 quote: true
             );
-            _ = entries.Append($"        Create{number}(registrations);\n");
-            _ = methods.Append(
+            _ = entries.AppendInterpolated($"        Create{number}(registrations);\n");
+            _ = methods.AppendInterpolated(
                 $"\n    private static void Create{number}({List}<{Runtime}MockBehaviorRegistration> registrations)\n    {{\n"
                     + $"        object instance = new {behavior.Type}();\n\n"
                     + $"        if (instance is {Runtime}IMockBehavior all)\n        {{\n"
                     + $"            var mock = new {Runtime}MockBehaviorBuilder({name});\n"
-                    + "            all.Configure(mock);\n"
+                    + $"            all.Configure(mock);\n"
                     + $"            registrations.Add(new {Runtime}MockBehaviorRegistration(mock));\n        }}\n"
             );
 
@@ -89,7 +90,7 @@ internal sealed record BehaviorClass(string Type, string? Problem)
 
             foreach (var (space, definition) in definitions)
             {
-                _ = methods.Append(
+                _ = methods.AppendInterpolated(
                     $"\n        if (instance is global::{space}.I{definition}Behavior typed{index})\n        {{\n"
                         + $"            var mock = new global::{space}.{definition}BehaviorBuilder({name});\n"
                         + $"            typed{index}.Configure(mock);\n"

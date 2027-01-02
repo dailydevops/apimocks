@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using NetEvolve.CodeBuilder;
 
 /// <summary>A class of the mock project marked with <c>MockScenario</c>.</summary>
 /// <param name="Type">Fully qualified name of the class.</param>
@@ -87,18 +88,18 @@ internal sealed record ScenarioClass(string Type, string Name, bool IsDefault, s
     )
     {
         const string Runtime = "global::NetEvolve.ApiMocks.Runtime.";
-        var entries = new StringBuilder();
-        var methods = new StringBuilder();
+        var entries = new CSharpCodeBuilder();
+        var methods = new CSharpCodeBuilder();
         var number = 0;
 
         foreach (var scenario in scenarios)
         {
             var name = SymbolDisplay.FormatLiteral(scenario.Name, quote: true);
-            _ = entries.Append(
+            _ = entries.AppendInterpolated(
                 $"            new {Runtime}MockScenario({name}, {(scenario.IsDefault ? "true" : "false")}, "
                     + $"Configure{number}),\n"
             );
-            _ = methods.Append(
+            _ = methods.AppendInterpolated(
                 $"\n    private static void Configure{number}(global::System.Collections.Generic.IDictionary<string, "
                     + $"{Runtime}MockOperationBuilder> rules)\n    {{\n"
                     + $"        object scenario = new {scenario.Type}();\n        var implemented = false;\n"
@@ -107,11 +108,11 @@ internal sealed record ScenarioClass(string Type, string Name, bool IsDefault, s
             for (var index = 0; index < definitions.Count; index++)
             {
                 var (space, definition) = definitions[index];
-                _ = methods.Append(
+                _ = methods.AppendInterpolated(
                     $"\n        if (scenario is global::{space}.I{definition}Scenario part{index})\n        {{\n"
                         + $"            var mock = new global::{space}.{definition}ScenarioBuilder();\n"
                         + $"            part{index}.Configure(mock);\n            mock.AddTo(rules);\n"
-                        + "            implemented = true;\n        }\n"
+                        + $"            implemented = true;\n        }}\n"
                 );
             }
 

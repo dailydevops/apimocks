@@ -12,6 +12,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
+using NetEvolve.CodeBuilder;
 
 /// <summary>
 /// Reads the OpenAPI definitions passed as <c>AdditionalFiles</c> with the metadata <c>ApiMocksSpec</c>, emits one
@@ -351,7 +352,8 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
 
             // The handlers and bodies are the largest part, so they are not in the file which names all definitions.
             _ = TryParsePort(item.Port, out var port);
-            var definition = new StringBuilder(Header)
+            var definition = new CSharpCodeBuilder()
+                .Append(Header)
                 .Append("\nnamespace ")
                 .Append(code.Space)
                 .Append("\n{\n    internal static class Definition\n    {\n        public const int Port = ")
@@ -395,7 +397,7 @@ public sealed class ApiMocksGenerator : IIncrementalGenerator
         bool https
     )
     {
-        var counts = new StringBuilder();
+        var counts = new CSharpCodeBuilder();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ports = new SortedSet<int>();
         var mocked = new List<(ApiDefinition Definition, string Name, int Port)>();
