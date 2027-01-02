@@ -467,3 +467,14 @@ additional `Port`.
 - `nuget.config`, `global.json` and the `AdditionalFiles` of the project are not published, also if they are content.
 - The Web SDK writes no `web.config` and no manifest of static web assets: the mock serves no static files.
 - The image contains no shell, check health from outside over HTTPS, or HTTP without `MockHttps`.
+
+### Size against diagnostics
+
+A `Container` mock is built smaller by default. Each property can be set back in the project file.
+
+| Property | Default of the mock | What is missing then |
+|---|---|---|
+| `StackTraceSupport` | `false` | Logged exceptions have no readable stack trace |
+| `IlcFoldIdenticalMethodBodies` | `true` | A stack trace can name the wrong method |
+| `MetricsSupport` | `false` | `dotnet-counters` and OpenTelemetry metrics of the mock |
+| `HttpActivityPropagationSupport` | `false` | Trace headers are not passed on by HTTP clients of your code |

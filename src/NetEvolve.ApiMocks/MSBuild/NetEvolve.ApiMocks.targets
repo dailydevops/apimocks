@@ -27,6 +27,14 @@
     <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
   </PropertyGroup>
 
+  <!-- Smaller binary. A property which the project sets itself wins. -->
+  <PropertyGroup Condition="'$(MockHosting)' == 'Container'">
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == ''">false</StackTraceSupport>
+    <IlcFoldIdenticalMethodBodies Condition="'$(IlcFoldIdenticalMethodBodies)' == ''">true</IlcFoldIdenticalMethodBodies>
+    <MetricsSupport Condition="'$(MetricsSupport)' == ''">false</MetricsSupport>
+    <HttpActivityPropagationSupport Condition="'$(HttpActivityPropagationSupport)' == ''">false</HttpActivityPropagationSupport>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(MockHosting)' == 'Container'">
     <ContainerPort Include="8080" Type="tcp" />
     <ContainerPort Include="@(ApiMocksSpec->'%(Port)'->Distinct())" Exclude="8080" Type="tcp" />
