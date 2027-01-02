@@ -153,18 +153,12 @@ public static class MockApplicationBuilderExtensions
                             MockResponse.WriteScenariosAsync(context, catalog.Names)
                         );
 
-                        foreach (var operation in operations)
+                        foreach (var (method, path, handler) in MockSegmentRoutes.Of(operations))
                         {
-                            _ = Map(endpoints, operation.Method, Route(operation), operation.Handler);
+                            _ = Map(endpoints, method, path, handler);
                         }
                     })
         );
-
-    // A catch-all matches no segment as well, which is a request for another path.
-    private static string Route(MockOperation operation) =>
-        operation.MultiSegmentParameter is { } name
-            ? operation.Path.Replace("{" + name + "}", "{**" + name + ":required}", StringComparison.Ordinal)
-            : operation.Path;
 
     private static IEndpointConventionBuilder Map(
         IEndpointRouteBuilder endpoints,
